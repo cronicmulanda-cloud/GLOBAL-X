@@ -1,0 +1,509 @@
+const crypto = require("node:crypto");
+const { neon } = require("@neondatabase/serverless");
+
+const PORTFOLIO_ASSETS = {
+  BTC: "bitcoin",
+  ETH: "ethereum",
+  SOL: "solana",
+  USDC: "usd-coin",
+  BNB: "binancecoin",
+  XRP: "ripple",
+  TRX: "tron",
+  ZEC: "zcash"
+};
+const otpAttempts = new Map();
+let sqlClient;
+let schemaPromise;
+
+function getSql() {
+  if (!process.env.DATABASE_URL) {
+    const error = new Error("Database is not configured");
+    error.status = 503;
+    throw error;
+  }
+  sqlClient ||= neon(process.env.DATABASE_URL);
+  return sqlClient;
+}
+
+async function ensureSchema() {
+  if (!schemaPromise) {
+    schemaPromise = (async () => {
+      const sql = getSql();
+      await sql`
+        CREATE TABLE IF NOT EXISTS users (
+          id UUID PRIMARY KEY,
+          identifier TEXT NOT NULL UNIQUE,
+          identifier_type TEXT NOT NULL,
+          display_name TEXT,
+          kyc_status TEXT NOT NULL DEFAULT 'pending',
+          vault_account_id TEXT,
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS sessions (
+          token TEXT PRIMARY KEY,
+          user_id UUID NOT NULL REFERENCES users(id),
+          expires_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS withdrawal_requests (
+          id UUID PRIMARY KEY,
+          user_id UUID NOT NULL REFERENCES users(id),
+          asset_id TEXT NOT NULL,
+          amount TEXT NOT NULL,
+          amount_usd_cents BIGINT,
+          destination TEXT NOT NULL,
+          status TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS deposit_events (
+          id UUID PRIMARY KEY,
+          user_id UUID NOT NULL REFERENCES users(id),
+          asset_id TEXT NOT NULL,
+          network TEXT NOT NULL,
+          amount TEXT NOT NULL,
+          deposit_address TEXT NOT NULL,
+          transaction_hash TEXT NOT NULL,
+          status TEXT NOT NULL,
+          confirmations INTEGER NOT NULL,
+          usd_value_cents BIGINT,
+          created_at TIMESTAMPTZ NOT NULL,
+          UNIQUE(network, transaction_hash)
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS auth_events (
+          id UUID PRIMARY KEY,
+          user_id UUID NOT NULL REFERENCES users(id),
+          event_type TEXT NOT NULL,
+          ip_address TEXT,
+          created_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS operator_reviews (
+          id UUID PRIMARY KEY,
+          resource_type TEXT NOT NULL,
+          resource_id TEXT NOT NULL,
+          decision TEXT NOT NULL,
+          operator TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL
+        )
+      `;
+    })().catch(error => {
+      schemaPromise = null;
+      throw error;
+    });
+  }
+  return schemaPromise;
+}
+
+function sendJson(response, status, value) {
+  response.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff"
+  });
+  response.end(JSON.stringify(value));
+}
+
+async function readJson(request) {
+  if (request.body && typeof request.body === "object") return request.body;
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (Buffer.byteLength(body) > 16_384) {
+      const error = new Error("Request body too large");
+      error.status = 413;
+      throw error;
+    }
+  }
+  if (!body) return {};
+  try {
+    return JSON.parse(body);
+  } catch {
+    const error = new Error("Request body must be valid JSON");
+    error.status = 400;
+    throw error;
+  }
+}
+
+function apiPath(request, url) {
+  const rewritten = url.searchParams.get("path");
+  if (!rewritten) return url.pathname;
+  return `/api/${rewritten.replace(/^\/+/, "")}`;
+}
+
+function cookieMap(request) {
+  return Object.fromEntries((request.headers.cookie || "")
+    .split(";")
+    .map(part => part.trim().split("="))
+    .filter(pair => pair.length === 2));
+}
+
+async function getSessionUser(request) {
+  const token = cookieMap(request).global_x_session || "";
+  if (!token) return null;
+  await ensureSchema();
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  const [user] = await getSql()`
+    SELECT users.* FROM sessions
+    JOIN users ON users.id = sessions.user_id
+    WHERE sessions.token = ${tokenHash} AND sessions.expires_at > NOW()
+  `;
+  return user || null;
+}
+
+function secureCookie(response, token, maxAge) {
+  response.setHeader("set-cookie", `global_x_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`);
+}
+
+async function twilioVerify(pathSuffix, fields) {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_VERIFY_SERVICE_SID: service } = process.env;
+  if (!sid || !token || !service) {
+    return { ok: false, status: 503, error: "OTP provider is not configured" };
+  }
+  const response = await fetch(`https://verify.twilio.com/v2/Services/${encodeURIComponent(service)}${pathSuffix}`, {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString("base64")}`,
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: new URLSearchParams(fields),
+    signal: AbortSignal.timeout(10_000)
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, status: response.status, data };
+}
+
+async function fireblocksRequest(method, requestPath, body) {
+  const apiKey = process.env.FIREBLOCKS_API_KEY;
+  const privateKey = process.env.FIREBLOCKS_API_PRIVATE_KEY?.replace(/\\n/g, "\n");
+  const baseUrl = process.env.FIREBLOCKS_API_BASE_URL || "https://api.fireblocks.io";
+  if (!apiKey || !privateKey) throw new Error("Custody provider is not configured");
+  if (!["https://api.fireblocks.io", "https://eu-api.fireblocks.io", "https://sandbox-api.fireblocks.io"].includes(baseUrl)) {
+    throw new Error("Custody provider endpoint is not approved");
+  }
+
+  const bodyString = body ? JSON.stringify(body) : "";
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({
+    uri: requestPath,
+    nonce: crypto.randomUUID(),
+    iat: now,
+    exp: now + 55,
+    sub: apiKey,
+    bodyHash: crypto.createHash("sha256").update(bodyString).digest("hex")
+  })).toString("base64url");
+  const signingInput = `${header}.${payload}`;
+  const signature = crypto.sign("RSA-SHA256", Buffer.from(signingInput), privateKey).toString("base64url");
+  const response = await fetch(`${baseUrl}${requestPath}`, {
+    method,
+    headers: {
+      "X-API-Key": apiKey,
+      authorization: `Bearer ${signingInput}.${signature}`,
+      ...(body ? { "content-type": "application/json" } : {})
+    },
+    body: body ? bodyString : undefined,
+    signal: AbortSignal.timeout(10_000)
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`Custody provider returned ${response.status}`);
+  return data;
+}
+
+async function ensureVault(user) {
+  if (user.kyc_status !== "approved") {
+    const error = new Error("Identity review must be approved before custody services are enabled");
+    error.status = 403;
+    throw error;
+  }
+  if (user.vault_account_id) return user.vault_account_id;
+  const result = await fireblocksRequest("POST", "/v1/vault/accounts", {
+    name: `customer-${user.id}`,
+    hiddenOnUI: false,
+    autoFuel: false
+  });
+  if (!result.id) throw new Error("Custody provider did not return a vault account ID");
+  const vaultId = String(result.id);
+  await getSql()`UPDATE users SET vault_account_id=${vaultId}, updated_at=NOW() WHERE id=${user.id}`;
+  return vaultId;
+}
+
+async function getUsdPrice(assetId) {
+  const coinId = PORTFOLIO_ASSETS[assetId];
+  if (!coinId) {
+    const error = new Error("USD valuation is unavailable for this asset");
+    error.status = 400;
+    throw error;
+  }
+  const query = new URLSearchParams({ ids: coinId, vs_currencies: "usd" });
+  const response = await fetch(`https://api.coingecko.com/api/v3/simple/price?${query}`, {
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!response.ok) {
+    const error = new Error("Live asset valuation is unavailable");
+    error.status = 503;
+    throw error;
+  }
+  const price = (await response.json())?.[coinId]?.usd;
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+    const error = new Error("Live asset valuation is unavailable");
+    error.status = 503;
+    throw error;
+  }
+  return price;
+}
+
+function rateLimit(key) {
+  const now = Date.now();
+  const recent = (otpAttempts.get(key) || []).filter(timestamp => now - timestamp < 15 * 60 * 1000);
+  if (recent.length >= 5) return false;
+  recent.push(now);
+  otpAttempts.set(key, recent);
+  return true;
+}
+
+async function handleApi(request, response, pathname, searchParams) {
+  if (request.method === "GET" && pathname === "/api/health") {
+    return sendJson(response, 200, { status: "ok" });
+  }
+
+  if (request.method === "GET" && pathname === "/api/market/crypto") {
+    const endpoint = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,usd-coin&vs_currencies=usd,eur,gbp,jpy,cny,ngn,zar,kes,ugx,ghs,inr,aud,cad&include_24hr_change=true";
+    try {
+      const upstream = await fetch(endpoint, { signal: AbortSignal.timeout(10_000) });
+      if (!upstream.ok) return sendJson(response, 502, { error: "Market reference service unavailable" });
+      return sendJson(response, 200, await upstream.json());
+    } catch (error) {
+      console.error("Market reference request failed:", error.message);
+      return sendJson(response, 502, { error: "Market reference service unavailable" });
+    }
+  }
+
+  if (request.method === "POST" && pathname === "/api/auth/otp/request") {
+    const { identifier, channel = "sms" } = await readJson(request);
+    const validIdentifier = typeof identifier === "string" && identifier.length <= 254 &&
+      (channel === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier) : /^\+[1-9]\d{7,14}$/.test(identifier));
+    if (!validIdentifier || !["sms", "email"].includes(channel)) {
+      return sendJson(response, 400, { error: "Provide a valid email address or E.164 phone number" });
+    }
+    const key = `${request.socket?.remoteAddress || "unknown"}:${identifier.toLowerCase()}`;
+    if (!rateLimit(key)) return sendJson(response, 429, { error: "Too many verification requests; try again later" });
+    const result = await twilioVerify("/Verifications", { To: identifier, Channel: channel });
+    if (!result.ok) return sendJson(response, result.status, { error: result.error || result.data?.message || "OTP request failed" });
+    return sendJson(response, 200, { status: "pending", channel });
+  }
+
+  if (request.method === "POST" && pathname === "/api/auth/otp/verify") {
+    const { identifier, channel = "sms", code } = await readJson(request);
+    if (typeof identifier !== "string" || typeof code !== "string" || !/^\d{4,10}$/.test(code) ||
+      !["sms", "email"].includes(channel)) {
+      return sendJson(response, 400, { error: "Valid identifier, channel, and verification code required" });
+    }
+    const verification = await twilioVerify("/VerificationCheck", { To: identifier, Code: code });
+    if (!verification.ok || verification.data.status !== "approved") {
+      return sendJson(response, 401, { error: "Invalid or expired verification code" });
+    }
+    await ensureSchema();
+    const sql = getSql();
+    const now = new Date();
+    const userId = crypto.randomUUID();
+    await sql`
+      INSERT INTO users (id, identifier, identifier_type, display_name, created_at, updated_at)
+      VALUES (${userId}, ${identifier}, ${channel}, ${channel === "email" ? identifier.split("@")[0] : identifier}, ${now}, ${now})
+      ON CONFLICT (identifier) DO NOTHING
+    `;
+    const [user] = await sql`SELECT * FROM users WHERE identifier=${identifier}`;
+    await sql`
+      INSERT INTO auth_events (id, user_id, event_type, ip_address, created_at)
+      VALUES (${crypto.randomUUID()}, ${user.id}, ${user.id === userId ? "signup" : "login"}, ${request.socket?.remoteAddress || ""}, ${now})
+    `;
+    const token = crypto.randomBytes(32).toString("base64url");
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const maxAge = 30 * 24 * 60 * 60;
+    await sql`
+      INSERT INTO sessions (token, user_id, expires_at)
+      VALUES (${tokenHash}, ${user.id}, ${new Date(Date.now() + maxAge * 1000)})
+    `;
+    secureCookie(response, token, maxAge);
+    return sendJson(response, 200, {
+      user: { id: user.id, identifier: user.identifier, name: user.display_name, kycStatus: user.kyc_status }
+    });
+  }
+
+  if (request.method === "POST" && pathname === "/api/auth/logout") {
+    const token = cookieMap(request).global_x_session;
+    if (token) {
+      await ensureSchema();
+      const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+      await getSql()`DELETE FROM sessions WHERE token=${tokenHash}`;
+    }
+    secureCookie(response, "", 0);
+    return sendJson(response, 200, { loggedOut: true });
+  }
+
+  if (request.method === "GET" && pathname === "/api/account/me") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    return sendJson(response, 200, {
+      id: user.id,
+      identifier: user.identifier,
+      name: user.display_name,
+      kycStatus: user.kyc_status
+    });
+  }
+
+  if (request.method === "GET" && pathname === "/api/deposits") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in to view deposit activity" });
+    const deposits = await getSql()`
+      SELECT id, asset_id AS "assetId", network, amount, status, confirmations, created_at AS "createdAt"
+      FROM deposit_events WHERE user_id=${user.id} ORDER BY created_at DESC
+    `;
+    return sendJson(response, 200, { deposits });
+  }
+
+  if (request.method === "GET" && pathname === "/api/withdrawals") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in to view withdrawal requests" });
+    const requests = await getSql()`
+      SELECT id, asset_id AS "assetId", amount, amount_usd_cents AS "amountUsdCents",
+        status, created_at AS "createdAt"
+      FROM withdrawal_requests WHERE user_id=${user.id} ORDER BY created_at DESC
+    `;
+    return sendJson(response, 200, { requests });
+  }
+
+  if (request.method === "POST" && pathname === "/api/withdrawals/otp") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in before requesting withdrawal verification" });
+    const key = `${request.socket?.remoteAddress || "unknown"}:withdrawal:${user.id}`;
+    if (!rateLimit(key)) return sendJson(response, 429, { error: "Too many verification requests; try again later" });
+    const channel = user.identifier_type === "email" ? "email" : "sms";
+    const result = await twilioVerify("/Verifications", { To: user.identifier, Channel: channel });
+    if (!result.ok) return sendJson(response, result.status, { error: result.error || result.data?.message || "OTP request failed" });
+    return sendJson(response, 200, { status: "pending", channel });
+  }
+
+  if (request.method === "POST" && pathname === "/api/withdrawals") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in to request a withdrawal" });
+    if (user.kyc_status !== "approved") return sendJson(response, 403, { error: "Identity review must be approved before requesting a withdrawal" });
+    const { assetId, amount, destination, code } = await readJson(request);
+    if (typeof assetId !== "string" || !/^[A-Z0-9_]{2,30}$/.test(assetId) ||
+      typeof amount !== "string" || !/^[0-9]+(?:\.[0-9]{1,18})?$/.test(amount) || Number(amount) <= 0 ||
+      typeof destination !== "string" || destination.trim().length < 8 || destination.length > 200 ||
+      /[\r\n]/.test(destination) || typeof code !== "string" || !/^\d{4,10}$/.test(code)) {
+      return sendJson(response, 400, { error: "Valid asset, positive amount, destination, and verification code are required" });
+    }
+    const amountNumber = Number(amount);
+    if (!Number.isFinite(amountNumber)) return sendJson(response, 400, { error: "Withdrawal amount is invalid" });
+    const amountUsdCents = Math.round(amountNumber * await getUsdPrice(assetId) * 100);
+    if (!Number.isSafeInteger(amountUsdCents) || amountUsdCents < 500) {
+      return sendJson(response, 400, { error: "Minimum withdrawal is $5 USD equivalent or the amount is outside the supported range" });
+    }
+    const channel = user.identifier_type === "email" ? "email" : "sms";
+    const verification = await twilioVerify("/VerificationCheck", { To: user.identifier, Code: code });
+    if (!verification.ok || verification.data.status !== "approved") {
+      return sendJson(response, 401, { error: "Invalid or expired withdrawal verification code" });
+    }
+
+    await ensureSchema();
+    const sql = getSql();
+    const requestId = crypto.randomUUID();
+    const createdAt = new Date();
+    const dayStart = new Date(Date.UTC(createdAt.getUTCFullYear(), createdAt.getUTCMonth(), createdAt.getUTCDate()));
+    const [, [policy], inserted] = await sql.transaction([
+      sql`SELECT id FROM users WHERE id=${user.id} FOR UPDATE`,
+      sql`
+        SELECT
+          COUNT(*) FILTER (WHERE amount_usd_cents IS NULL AND status != 'rejected') AS legacy_count,
+          COALESCE(SUM(amount_usd_cents) FILTER (WHERE status != 'rejected'), 0) AS total_cents
+        FROM withdrawal_requests WHERE user_id=${user.id} AND created_at >= ${dayStart}
+      `,
+      sql`
+        INSERT INTO withdrawal_requests
+          (id, user_id, asset_id, amount, amount_usd_cents, destination, status, created_at)
+        SELECT ${requestId}, ${user.id}, ${assetId}, ${amount}, ${amountUsdCents},
+          ${destination.trim()}, 'pending', ${createdAt}
+        WHERE NOT EXISTS (
+          SELECT 1 FROM withdrawal_requests
+          WHERE user_id=${user.id} AND created_at >= ${dayStart}
+            AND amount_usd_cents IS NULL AND status != 'rejected'
+        ) AND (
+          SELECT COALESCE(SUM(amount_usd_cents), 0)
+          FROM withdrawal_requests WHERE user_id=${user.id} AND created_at >= ${dayStart} AND status != 'rejected'
+        ) + ${amountUsdCents} <= 500000
+        RETURNING id
+      `
+    ]);
+    if (Number(policy.legacy_count) > 0) {
+      return sendJson(response, 503, { error: "A same-day withdrawal request needs operator review before limits can be checked" });
+    }
+    if (Number(policy.total_cents) + amountUsdCents > 500000 || inserted.length === 0) {
+      return sendJson(response, 400, { error: "Daily withdrawal limit is $5,000 USD equivalent" });
+    }
+    return sendJson(response, 201, {
+      id: requestId,
+      status: "pending",
+      amountUsdCents,
+      message: "Request submitted for manual review. No transfer was executed."
+    });
+  }
+
+  if (request.method === "GET" && pathname === "/api/wallet/deposit-address") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in to access your wallet" });
+    const assetId = searchParams.get("assetId");
+    if (!assetId || !/^[A-Z0-9_]{2,30}$/.test(assetId)) return sendJson(response, 400, { error: "Valid custody asset ID required" });
+    await ensureSchema();
+    const vaultAccountId = await ensureVault(user);
+    const assetPath = `/v1/vault/accounts/${encodeURIComponent(vaultAccountId)}/${encodeURIComponent(assetId)}`;
+    await fireblocksRequest("POST", assetPath);
+    const addressPath = `${assetPath}/addresses`;
+    let addresses = await fireblocksRequest("GET", addressPath);
+    if (!Array.isArray(addresses) || addresses.length === 0) {
+      const address = await fireblocksRequest("POST", addressPath, { description: `Customer ${user.id} deposit address` });
+      addresses = [address];
+    }
+    return sendJson(response, 200, { assetId, addresses });
+  }
+
+  if (request.method === "GET" && pathname === "/api/wallet/balance") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Sign in to access your wallet" });
+    if (user.kyc_status !== "approved" || !user.vault_account_id) {
+      return sendJson(response, 403, { error: "Identity review must be approved before custody services are enabled" });
+    }
+    const assetId = searchParams.get("assetId");
+    if (!assetId || !/^[A-Z0-9_]{2,30}$/.test(assetId)) return sendJson(response, 400, { error: "Valid custody asset ID required" });
+    const assetPath = `/v1/vault/accounts/${encodeURIComponent(user.vault_account_id)}/${encodeURIComponent(assetId)}`;
+    await fireblocksRequest("POST", assetPath);
+    return sendJson(response, 200, await fireblocksRequest("GET", assetPath));
+  }
+
+  return sendJson(response, 404, { error: "API route not found" });
+}
+
+async function handler(request, response) {
+  const url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
+  const pathname = apiPath(request, url);
+  try {
+    await handleApi(request, response, pathname, url.searchParams);
+  } catch (error) {
+    if (error.status) return sendJson(response, error.status, { error: error.message });
+    console.error("API request failed:", error.message);
+    return sendJson(response, 500, { error: "Internal server error" });
+  }
+}
+
+module.exports = handler;
+module.exports.ensureSchema = ensureSchema;
+module.exports.getSql = getSql;

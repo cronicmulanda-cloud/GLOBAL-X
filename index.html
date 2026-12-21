@@ -1,0 +1,584 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#07130f" />
+    <meta name="description" content="Global X Crypto — view live cryptocurrency reference rates in local currencies and manage your verified wallet." />
+    <title>Global X Crypto — Your money, in perspective</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23c6f36b'/%3E%3Cpath d='M18 18 46 46M46 18 18 46' stroke='%2307130f' stroke-width='8'/%3E%3C/svg%3E" />
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #07130f;
+        --panel: #0c1b15;
+        --panel-raised: #10231b;
+        --line: rgba(222, 243, 230, .11);
+        --text: #f3f8f2;
+        --muted: #9cad9f;
+        --lime: #c6f36b;
+        --green: #39d99b;
+        --danger: #ff9a8b;
+        font-family: "DM Sans", sans-serif;
+        font-synthesis: none;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body { margin: 0; min-width: 320px; background: var(--bg); color: var(--text); }
+      a { color: inherit; text-decoration: none; }
+      button, input, select { font: inherit; }
+      button { cursor: pointer; }
+      .wrap { width: min(1120px, calc(100% - 40px)); margin: auto; }
+      header { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--line); background: rgba(7, 19, 15, .92); backdrop-filter: blur(18px); }
+      .nav { min-height: 76px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+      .brand { display: flex; align-items: center; gap: 11px; font: 800 17px Manrope, sans-serif; letter-spacing: -.5px; }
+      .brand-mark { width: 35px; height: 35px; border-radius: 12px; display: grid; place-items: center; color: var(--bg); background: var(--lime); font: 800 18px Manrope, sans-serif; }
+      .brand span:last-child em { color: var(--lime); font-style: normal; }
+      nav { display: flex; align-items: center; gap: 25px; color: var(--muted); font-size: 13px; }
+      nav a:hover, nav a:focus-visible { color: var(--text); }
+      .nav-actions { display: flex; align-items: center; gap: 9px; }
+      .button { min-height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--text); font-weight: 700; font-size: 13px; transition: .18s ease; }
+      .button:hover { border-color: rgba(198, 243, 107, .6); transform: translateY(-1px); }
+      .button.primary { border-color: var(--lime); background: var(--lime); color: #0a160e; }
+      .button:disabled { opacity: .55; cursor: wait; transform: none; }
+      .hero { display: grid; grid-template-columns: 1.05fr .95fr; align-items: center; gap: 36px; padding-top: 82px; padding-bottom: 76px; }
+      .eyebrow { color: var(--lime); font-size: 11px; font-weight: 700; letter-spacing: 1.7px; text-transform: uppercase; }
+      h1, h2, h3, p { margin-top: 0; }
+      h1 { max-width: 630px; margin: 18px 0; font: 800 clamp(44px, 6vw, 72px)/1.01 Manrope, sans-serif; letter-spacing: -4px; }
+      h1 span { color: var(--lime); }
+      .hero-copy > p { max-width: 510px; color: var(--muted); line-height: 1.75; font-size: 16px; }
+      .hero-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 26px; }
+      .hero-card { border: 1px solid var(--line); border-radius: 22px; background: radial-gradient(circle at 100% 0, rgba(198,243,107,.13), transparent 40%), var(--panel); padding: 25px; }
+      .hero-card-head, .section-head, .rate-row, .asset-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+      .hero-card-head { margin-bottom: 17px; color: var(--muted); font-size: 12px; }
+      .live-mark { display: inline-flex; align-items: center; gap: 7px; color: var(--green); font-size: 11px; }
+      .live-mark::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 13px currentColor; }
+      .rate-row { min-height: 72px; border-top: 1px solid var(--line); }
+      .coin { display: flex; align-items: center; gap: 11px; }
+      .coin-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: var(--lime); background: var(--panel-raised); font-weight: 800; }
+      .coin strong, .coin small { display: block; }
+      .coin strong { font-size: 13px; }
+      .coin small { margin-top: 3px; color: var(--muted); font-size: 11px; }
+      .rate-value { text-align: right; font: 700 14px Manrope, sans-serif; }
+      .rate-value small { display: block; margin-top: 4px; color: var(--muted); font: 11px "DM Sans", sans-serif; }
+      .section { padding: 76px 0; border-top: 1px solid var(--line); }
+      .section-head { align-items: end; margin-bottom: 26px; }
+      .section-head h2 { margin: 9px 0 0; font: 700 clamp(28px, 4vw, 40px)/1.1 Manrope, sans-serif; letter-spacing: -1.6px; }
+      .section-head p { max-width: 410px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
+      .two-col { display: grid; grid-template-columns: .9fr 1.1fr; gap: 16px; }
+      .card { border: 1px solid var(--line); border-radius: 18px; background: var(--panel); padding: 24px; }
+      .card h3 { margin-bottom: 7px; font: 700 18px Manrope, sans-serif; }
+      .card-intro { color: var(--muted); font-size: 12px; line-height: 1.65; }
+      .convert-form { display: grid; gap: 12px; margin-top: 22px; }
+      .field label { display: block; margin: 0 0 7px; color: var(--muted); font-size: 11px; }
+      .field input, .field select, .auth-form input, .auth-form select, .wallet-form input, .wallet-form select {
+        width: 100%; min-height: 46px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: #08150f; color: var(--text); padding: 0 12px;
+      }
+      .field input:focus, .field select:focus, .auth-form input:focus, .auth-form select:focus, .wallet-form input:focus, .wallet-form select:focus { border-color: var(--lime); }
+      .convert-result { margin-top: 18px; padding: 18px; border: 1px solid rgba(198,243,107,.24); border-radius: 13px; background: rgba(198,243,107,.06); }
+      .convert-result small { color: var(--muted); font-size: 11px; }
+      .convert-result strong { display: block; margin-top: 5px; overflow-wrap: anywhere; font: 700 clamp(22px, 4vw, 32px) Manrope, sans-serif; }
+      .note { margin: 12px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+      .rate-table { margin-top: 18px; }
+      .rate-table .rate-row { min-height: 64px; }
+      .market-meta { color: var(--muted); font-size: 11px; }
+      .account-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .account-panel .card { min-height: 290px; }
+      .auth-form, .wallet-form { display: grid; gap: 11px; margin-top: 19px; }
+      .wallet-actions { display: flex; gap: 7px; }
+      .wallet-actions .button { flex: 1; padding-inline: 8px; white-space: nowrap; }
+      .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .status { min-height: 18px; margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+      .status.error { color: var(--danger); }
+      .status.success { color: var(--green); }
+      .account-summary { display: none; margin-top: 16px; padding: 14px; border-radius: 12px; background: var(--panel-raised); }
+      .account-summary.visible { display: block; }
+      .account-summary strong, .account-summary small { display: block; overflow-wrap: anywhere; }
+      .account-summary small { margin-top: 5px; color: var(--muted); }
+      .wallet-result { display: none; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: #08150f; }
+      .wallet-result.visible { display: block; }
+      .wallet-result code { display: block; margin-top: 7px; color: var(--lime); overflow-wrap: anywhere; font-size: 11px; }
+      .activity { display: grid; gap: 8px; margin-top: 16px; }
+      .activity-item { display: flex; justify-content: space-between; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; }
+      .activity-item span:last-child { color: var(--muted); text-align: right; }
+      .trust-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+      .trust { border: 1px solid var(--line); border-radius: 15px; background: var(--panel); padding: 20px; }
+      .trust-mark { width: 34px; height: 34px; display: grid; place-items: center; margin-bottom: 18px; border-radius: 10px; background: rgba(198,243,107,.11); color: var(--lime); font-weight: 800; }
+      .trust h3 { margin-bottom: 7px; font: 700 15px Manrope, sans-serif; }
+      .trust p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+      footer { border-top: 1px solid var(--line); padding: 26px 0; color: var(--muted); font-size: 11px; }
+      .footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+      @media (max-width: 780px) {
+        .hero { grid-template-columns: 1fr; padding-top: 58px; }
+        .two-col, .account-panel { grid-template-columns: 1fr; }
+        nav { display: none; }
+      }
+      @media (max-width: 540px) {
+        .wrap { width: calc(100% - 28px); }
+        .nav { min-height: 66px; }
+        .brand { font-size: 14px; }
+        .brand-mark { width: 31px; height: 31px; }
+        .nav-actions .button { min-height: 38px; padding: 0 12px; font-size: 11px; }
+        .nav-actions .button:first-child { display: none; }
+        h1 { letter-spacing: -2.7px; }
+        .hero { gap: 27px; padding-bottom: 50px; }
+        .hero-card, .card { padding: 18px; }
+        .section { padding: 56px 0; }
+        .section-head { display: block; }
+        .section-head p { margin-top: 13px; }
+        .trust-grid { grid-template-columns: 1fr; }
+        .footer-inner { align-items: flex-start; flex-direction: column; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap nav">
+        <a class="brand" href="#" aria-label="Global X Crypto home">
+          <span class="brand-mark">X</span><span>GLOBAL <em>X</em> CRYPTO</span>
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="#rates">Rates</a>
+          <a href="#convert">Converter</a>
+          <a href="#wallet">Wallet</a>
+          <a href="#about">About</a>
+        </nav>
+        <div class="nav-actions">
+          <a class="button" href="#account" id="navAccount">Sign in</a>
+          <a class="button primary" href="#convert">View rates <span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="wrap hero">
+        <div class="hero-copy">
+          <div class="eyebrow">Crypto values, made local</div>
+          <h1>Your crypto.<br /><span>Your currency.</span></h1>
+          <p>Explore current cryptocurrency reference rates in the currencies you use every day. Manage your verified wallet with clear information at every step.</p>
+          <div class="hero-buttons">
+            <a class="button primary" href="#convert">Convert a value <span aria-hidden="true">↓</span></a>
+            <a class="button" href="#account">Access your account</a>
+          </div>
+        </div>
+        <aside class="hero-card" aria-label="Live cryptocurrency reference rates">
+          <div class="hero-card-head"><span>Market snapshot</span><span class="live-mark" id="marketLive">Connecting</span></div>
+          <div class="rate-row"><div class="coin"><span class="coin-icon">₿</span><span><strong>Bitcoin</strong><small>BTC</small></span></div><div class="rate-value" id="heroBitcoin">Loading…<small>USD reference</small></div></div>
+          <div class="rate-row"><div class="coin"><span class="coin-icon">Ξ</span><span><strong>Ethereum</strong><small>ETH</small></span></div><div class="rate-value" id="heroEthereum">Loading…<small>USD reference</small></div></div>
+          <div class="rate-row"><div class="coin"><span class="coin-icon">◎</span><span><strong>Solana</strong><small>SOL</small></span></div><div class="rate-value" id="heroSolana">Loading…<small>USD reference</small></div></div>
+        </aside>
+      </section>
+
+      <section class="section" id="rates">
+        <div class="wrap">
+          <div class="section-head">
+            <div><div class="eyebrow">Live reference data</div><h2>One view of the market.</h2></div>
+            <p>Rates are provided by CoinGecko and are for reference only. They are not an offer, quote, or completed transaction.</p>
+          </div>
+          <div class="two-col">
+            <article class="card" id="convert">
+              <h3>Crypto to local currency</h3>
+              <p class="card-intro">Estimate the current reference value of a crypto amount in your preferred currency.</p>
+              <div class="convert-form">
+                <div class="form-row">
+                  <div class="field"><label for="cryptoSelect">Cryptocurrency</label><select id="cryptoSelect">
+                    <option value="bitcoin">Bitcoin (BTC)</option><option value="ethereum">Ethereum (ETH)</option><option value="solana">Solana (SOL)</option><option value="usd-coin">USD Coin (USDC)</option>
+                  </select></div>
+                  <div class="field"><label for="cryptoAmount">Amount</label><input id="cryptoAmount" type="number" min="0" step="any" value="1" inputmode="decimal" /></div>
+                </div>
+                <div class="field"><label for="currencySelect">Local currency</label><select id="currencySelect">
+                  <option value="usd">USD — US Dollar</option><option value="eur">EUR — Euro</option><option value="gbp">GBP — Pound Sterling</option><option value="ngn">NGN — Naira</option><option value="kes">KES — Kenyan Shilling</option><option value="zar">ZAR — Rand</option><option value="ghs">GHS — Cedi</option><option value="ugx">UGX — Ugandan Shilling</option><option value="inr">INR — Rupee</option><option value="jpy">JPY — Yen</option><option value="cny">CNY — Yuan</option><option value="aud">AUD — Australian Dollar</option><option value="cad">CAD — Canadian Dollar</option>
+                </select></div>
+              </div>
+              <div class="convert-result" aria-live="polite"><small>Estimated reference value</small><strong id="conversionOutput">Loading live rates…</strong></div>
+              <p class="note" id="rateDisclaimer">Rates update periodically. Final conversion rates, fees, and availability depend on the relevant service provider. No exchange order is placed here.</p>
+            </article>
+            <article class="card">
+              <div class="asset-heading"><div><h3>Market overview</h3><span class="market-meta" id="marketUpdated">Fetching latest data</span></div><span class="live-mark" id="tableLive">Live</span></div>
+              <div class="rate-table">
+                <div class="rate-row"><div class="coin"><span class="coin-icon">₿</span><span><strong>Bitcoin</strong><small>BTC</small></span></div><div class="rate-value" id="tableBitcoin">—<small id="changeBitcoin">USD</small></div></div>
+                <div class="rate-row"><div class="coin"><span class="coin-icon">Ξ</span><span><strong>Ethereum</strong><small>ETH</small></span></div><div class="rate-value" id="tableEthereum">—<small id="changeEthereum">USD</small></div></div>
+                <div class="rate-row"><div class="coin"><span class="coin-icon">◎</span><span><strong>Solana</strong><small>SOL</small></span></div><div class="rate-value" id="tableSolana">—<small id="changeSolana">USD</small></div></div>
+                <div class="rate-row"><div class="coin"><span class="coin-icon">$</span><span><strong>USD Coin</strong><small>USDC</small></span></div><div class="rate-value" id="tableUsdc">—<small>USD reference</small></div></div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="account">
+        <div class="wrap">
+          <div class="section-head">
+            <div><div class="eyebrow">Your account</div><h2>Wallet access, with care.</h2></div>
+            <p>Sign in with an email or phone verification code. Custody and withdrawal services require approved identity review and configured providers.</p>
+          </div>
+          <div class="account-panel">
+            <article class="card">
+              <h3 id="authHeading">Sign in or create an account</h3>
+              <p class="card-intro">We’ll send a one-time verification code to confirm your email or phone number.</p>
+              <form class="auth-form" id="authForm">
+                <div class="field"><label for="authChannel">Verification method</label><select id="authChannel"><option value="email">Email</option><option value="sms">Phone (SMS)</option></select></div>
+                <div class="field"><label for="authIdentifier" id="identifierLabel">Email address</label><input id="authIdentifier" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
+                <div class="field" id="otpField" hidden><label for="authCode">Verification code</label><input id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Enter your code" /></div>
+                <button class="button primary" type="submit" id="authSubmit">Send verification code</button>
+              </form>
+              <p class="status" id="authStatus" role="status"></p>
+              <div class="account-summary" id="accountSummary"><strong id="accountName"></strong><small id="accountDetails"></small><small id="kycStatus"></small><button class="button" id="logoutButton" type="button" style="margin-top:12px">Sign out</button></div>
+            </article>
+            <article class="card" id="wallet">
+              <h3>Verified wallet</h3>
+              <p class="card-intro">Wallet addresses and balances are retrieved from the configured custody provider after account verification. Never send funds to an address from an unverified source.</p>
+              <form class="wallet-form" id="addressForm">
+                <div class="form-row">
+                  <div class="field"><label for="walletAsset">Asset</label><select id="walletAsset"><option value="BTC">Bitcoin (BTC)</option><option value="ETH">Ethereum (ETH)</option><option value="SOL">Solana (SOL)</option><option value="USDC">USD Coin (USDC)</option><option value="BNB">BNB</option><option value="XRP">XRP</option><option value="TRX">TRON (TRX)</option><option value="ZEC">Zcash (ZEC)</option></select></div>
+                  <div class="field"><label>Wallet actions</label><div class="wallet-actions"><button class="button primary" type="submit">Get address</button><button class="button" type="button" id="balanceButton">Refresh balance</button></div></div>
+                </div>
+              </form>
+              <div class="wallet-result" id="addressResult" aria-live="polite"></div>
+              <p class="status" id="walletStatus" role="status"></p>
+              <div class="activity" id="depositActivity" aria-live="polite"></div>
+            </article>
+          </div>
+          <article class="card" style="margin-top:16px">
+            <div class="section-head" style="margin-bottom:0">
+              <div><div class="eyebrow">Manual review</div><h2 style="font-size:26px">Withdrawal requests</h2></div>
+              <p>Requests require approved identity review and verification. Submission does not transfer funds; an operator must review the request.</p>
+            </div>
+            <form class="wallet-form" id="withdrawForm">
+              <div class="form-row">
+                <div class="field"><label for="withdrawAsset">Asset</label><select id="withdrawAsset"><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="SOL">SOL</option><option value="USDC">USDC</option><option value="BNB">BNB</option><option value="XRP">XRP</option><option value="TRX">TRX</option><option value="ZEC">ZEC</option></select></div>
+                <div class="field"><label for="withdrawAmount">Amount</label><input id="withdrawAmount" type="number" min="0" step="any" placeholder="0.00" required /></div>
+              </div>
+              <div class="field"><label for="withdrawDestination">Destination address</label><input id="withdrawDestination" type="text" maxlength="200" autocomplete="off" placeholder="Paste the verified destination address" required /></div>
+              <div class="form-row">
+                <button class="button" type="button" id="withdrawOtpButton">Send verification code</button>
+                <div class="field"><label for="withdrawCode">Verification code</label><input id="withdrawCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required /></div>
+              </div>
+              <button class="button primary" type="submit" id="withdrawSubmit">Submit for manual review</button>
+            </form>
+            <p class="status" id="withdrawStatus" role="status"></p>
+            <div class="activity" id="withdrawalActivity" aria-live="polite"></div>
+          </article>
+        </div>
+      </section>
+
+      <section class="section" id="about">
+        <div class="wrap">
+          <div class="section-head">
+            <div><div class="eyebrow">Global X Crypto</div><h2>Clarity before action.</h2></div>
+            <p>Useful market context and account tools, without simulated portfolios or automatic trade execution.</p>
+          </div>
+          <div class="trust-grid">
+            <article class="trust"><div class="trust-mark">↗</div><h3>Transparent rates</h3><p>Live reference data is labeled as an estimate and is not represented as an executable quote.</p></article>
+            <article class="trust"><div class="trust-mark">✓</div><h3>Identity first</h3><p>Custody and withdrawal services stay disabled until required provider setup and manual identity approval are complete.</p></article>
+            <article class="trust"><div class="trust-mark">◎</div><h3>No automatic trades</h3><p>This app does not place exchange orders, run bots, promise returns, or transfer funds automatically.</p></article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer><div class="wrap footer-inner"><a class="brand" href="#"><span class="brand-mark">X</span><span>GLOBAL <em>X</em> CRYPTO</span></a><span>Cryptocurrency rates are volatile. This calculator is informational and not financial advice.</span></div></footer>
+
+    <script>
+      const $ = id => document.getElementById(id);
+      let marketData = {};
+      let otpRequestedFor = "";
+      let otpRequestedChannel = "";
+      let currentAccount = null;
+
+      function setStatus(element, message, kind = "") {
+        element.textContent = message;
+        element.className = `status${kind ? ` ${kind}` : ""}`;
+      }
+
+      async function api(url, options = {}) {
+        const response = await fetch(url, {
+          ...options,
+          headers: { ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers }
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
+        return result;
+      }
+
+      function formatMoney(value, currency) {
+        return new Intl.NumberFormat(undefined, {
+          style: "currency",
+          currency: currency.toUpperCase(),
+          maximumFractionDigits: ["jpy", "ugx"].includes(currency) ? 0 : 2
+        }).format(value);
+      }
+
+      function updateConversion() {
+        const cryptoId = $("cryptoSelect").value;
+        const amount = Number($("cryptoAmount").value);
+        const currency = $("currencySelect").value;
+        const rate = marketData[cryptoId]?.[currency];
+        if (!Number.isFinite(amount) || amount < 0) {
+          $("conversionOutput").textContent = "Enter a valid amount";
+        } else if (typeof rate !== "number" || !Number.isFinite(rate)) {
+          $("conversionOutput").textContent = "Rate unavailable";
+        } else {
+          $("conversionOutput").textContent = formatMoney(amount * rate, currency);
+        }
+      }
+
+      function setRate(elementId, value) {
+        $(elementId).textContent = typeof value === "number"
+          ? formatMoney(value, "usd")
+          : "Unavailable";
+      }
+
+      async function refreshMarkets() {
+        try {
+          marketData = await api("/api/market/crypto");
+          setRate("heroBitcoin", marketData.bitcoin?.usd);
+          setRate("heroEthereum", marketData.ethereum?.usd);
+          setRate("heroSolana", marketData.solana?.usd);
+          setRate("tableBitcoin", marketData.bitcoin?.usd);
+          setRate("tableEthereum", marketData.ethereum?.usd);
+          setRate("tableSolana", marketData.solana?.usd);
+          setRate("tableUsdc", marketData["usd-coin"]?.usd);
+          for (const [asset, id] of [["Bitcoin", "bitcoin"], ["Ethereum", "ethereum"], ["Solana", "solana"]]) {
+            const change = marketData[id]?.usd_24h_change;
+            if (typeof change === "number" && Number.isFinite(change)) {
+              $(`change${asset}`).textContent = `${change >= 0 ? "+" : ""}${change.toFixed(2)}% · 24h`;
+            }
+          }
+          const time = new Date().toLocaleTimeString();
+          $("marketUpdated").textContent = `Updated ${time}`;
+          $("marketLive").textContent = "Live";
+          $("tableLive").textContent = "Live";
+          updateConversion();
+        } catch (error) {
+          $("marketLive").textContent = "Offline";
+          $("tableLive").textContent = "Offline";
+          $("marketUpdated").textContent = error.message;
+          $("conversionOutput").textContent = "Live rates unavailable";
+        }
+      }
+
+      $("cryptoSelect").addEventListener("change", updateConversion);
+      $("cryptoAmount").addEventListener("input", updateConversion);
+      $("currencySelect").addEventListener("change", updateConversion);
+      $("authChannel").addEventListener("change", () => {
+        const email = $("authChannel").value === "email";
+        $("authIdentifier").type = email ? "email" : "tel";
+        $("authIdentifier").autocomplete = email ? "email" : "tel";
+        $("authIdentifier").placeholder = email ? "you@example.com" : "+441234567890";
+        $("identifierLabel").textContent = email ? "Email address" : "Phone number (include country code)";
+        $("otpField").hidden = true;
+        $("authSubmit").textContent = "Send verification code";
+        otpRequestedFor = "";
+      });
+
+      $("authForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("authSubmit");
+        const channel = $("authChannel").value;
+        const identifier = $("authIdentifier").value.trim();
+        const code = $("authCode").value.trim();
+        button.disabled = true;
+        try {
+          if (!$("otpField").hidden) {
+            const user = await api("/api/auth/otp/verify", {
+              method: "POST",
+              body: JSON.stringify({ identifier: otpRequestedFor, channel: otpRequestedChannel, code })
+            });
+            await showAccount(user.user);
+            $("authCode").value = "";
+            setStatus($("authStatus"), "You are signed in.", "success");
+          } else {
+            await api("/api/auth/otp/request", {
+              method: "POST",
+              body: JSON.stringify({ identifier, channel })
+            });
+            otpRequestedFor = identifier;
+            otpRequestedChannel = channel;
+            $("otpField").hidden = false;
+            $("authSubmit").textContent = "Verify and continue";
+            $("authCode").focus();
+            setStatus($("authStatus"), "Verification code sent. Enter it to continue.", "success");
+          }
+        } catch (error) {
+          setStatus($("authStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      async function showAccount(user) {
+        currentAccount = user;
+        $("accountSummary").classList.add("visible");
+        $("accountName").textContent = user.name || user.identifier;
+        $("accountDetails").textContent = user.identifier;
+        $("kycStatus").textContent = `Identity review: ${user.kycStatus}`;
+        $("authHeading").textContent = "Account";
+        $("navAccount").textContent = "My account";
+        $("authForm").hidden = true;
+        $("walletStatus").textContent = user.kycStatus === "approved"
+          ? "Identity approved. Custody access still depends on provider configuration."
+          : "Identity review is pending. Wallet and withdrawal services are not yet enabled.";
+        await Promise.all([loadDeposits(), loadWithdrawals()]);
+      }
+
+      async function checkAccount() {
+        try {
+          const user = await api("/api/account/me");
+          await showAccount(user);
+        } catch {
+          currentAccount = null;
+        }
+      }
+
+      $("logoutButton").addEventListener("click", async () => {
+        try {
+          await api("/api/auth/logout", { method: "POST" });
+          currentAccount = null;
+          $("accountSummary").classList.remove("visible");
+          $("authForm").hidden = false;
+          $("authHeading").textContent = "Sign in or create an account";
+          $("navAccount").textContent = "Sign in";
+          $("walletStatus").textContent = "";
+          $("addressResult").classList.remove("visible");
+          $("depositActivity").replaceChildren();
+          $("withdrawalActivity").replaceChildren();
+          setStatus($("authStatus"), "You have signed out.", "success");
+        } catch (error) {
+          setStatus($("authStatus"), error.message, "error");
+        }
+      });
+
+      $("addressForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = event.currentTarget.querySelector("button");
+        const result = $("addressResult");
+        button.disabled = true;
+        result.replaceChildren();
+        try {
+          const data = await api(`/api/wallet/deposit-address?assetId=${encodeURIComponent($("walletAsset").value)}`);
+          const heading = document.createElement("strong");
+          heading.textContent = `${data.assetId} deposit address`;
+          result.appendChild(heading);
+          for (const entry of data.addresses) {
+            const address = document.createElement("code");
+            address.textContent = entry.address || entry.addressId || "Address unavailable";
+            result.appendChild(address);
+          }
+          result.classList.add("visible");
+          setStatus($("walletStatus"), "Confirm the asset and network before sending funds.", "success");
+        } catch (error) {
+          result.classList.remove("visible");
+          setStatus($("walletStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $("balanceButton").addEventListener("click", async event => {
+        const button = event.currentTarget;
+        const result = $("addressResult");
+        button.disabled = true;
+        try {
+          const assetId = $("walletAsset").value;
+          const balance = await api(`/api/wallet/balance?assetId=${encodeURIComponent(assetId)}`);
+          result.replaceChildren();
+          const heading = document.createElement("strong");
+          heading.textContent = `${assetId} wallet balance`;
+          const value = document.createElement("code");
+          value.textContent = `${balance.availableBalance ?? balance.total ?? "Balance unavailable"} ${assetId}`;
+          result.append(heading, value);
+          result.classList.add("visible");
+          setStatus($("walletStatus"), "Balance returned by the configured custody provider.", "success");
+        } catch (error) {
+          setStatus($("walletStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      async function loadDeposits() {
+        try {
+          const { deposits } = await api("/api/deposits");
+          const container = $("depositActivity");
+          container.replaceChildren();
+          for (const deposit of deposits) {
+            const row = document.createElement("div");
+            row.className = "activity-item";
+            const detail = document.createElement("span");
+            detail.textContent = `${deposit.assetId} · ${deposit.amount}`;
+            const state = document.createElement("span");
+            state.textContent = `${deposit.status} · ${deposit.confirmations} confirmations`;
+            row.append(detail, state);
+            container.appendChild(row);
+          }
+          if (!deposits.length) container.textContent = "No verified deposits yet.";
+        } catch (error) {
+          setStatus($("walletStatus"), error.message, "error");
+        }
+      }
+
+      $("withdrawOtpButton").addEventListener("click", async () => {
+        try {
+          const result = await api("/api/withdrawals/otp", { method: "POST" });
+          setStatus($("withdrawStatus"), `Verification code sent by ${result.channel}.`, "success");
+        } catch (error) {
+          setStatus($("withdrawStatus"), error.message, "error");
+        }
+      });
+
+      $("withdrawForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("withdrawSubmit");
+        button.disabled = true;
+        try {
+          const result = await api("/api/withdrawals", {
+            method: "POST",
+            body: JSON.stringify({
+              assetId: $("withdrawAsset").value,
+              amount: $("withdrawAmount").value,
+              destination: $("withdrawDestination").value,
+              code: $("withdrawCode").value
+            })
+          });
+          setStatus($("withdrawStatus"), `${result.message} Request ID: ${result.id}`, "success");
+          $("withdrawCode").value = "";
+          await loadWithdrawals();
+        } catch (error) {
+          setStatus($("withdrawStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      async function loadWithdrawals() {
+        try {
+          const { requests } = await api("/api/withdrawals");
+          const container = $("withdrawalActivity");
+          container.replaceChildren();
+          for (const request of requests) {
+            const row = document.createElement("div");
+            row.className = "activity-item";
+            const detail = document.createElement("span");
+            detail.textContent = `${request.assetId} · ${request.amount}`;
+            const status = document.createElement("span");
+            status.textContent = request.status === "approved_for_manual_processing"
+              ? "Approved for manual processing · no transfer sent"
+              : request.status;
+            row.append(detail, status);
+            container.appendChild(row);
+          }
+          if (!requests.length) container.textContent = "No withdrawal requests.";
+        } catch (error) {
+          setStatus($("withdrawStatus"), error.message, "error");
+        }
+      }
+
+      refreshMarkets();
+      window.setInterval(refreshMarkets, 60_000);
+      checkAccount();
+    </script>
+  </body>
+</html>

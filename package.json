@@ -1,0 +1,16 @@
+{
+  "name": "global-x-crypto",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "admin": "node admin.js"
+  }
+}
