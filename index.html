@@ -124,6 +124,13 @@
       .link-button { border: 0; background: none; padding: 0; color: var(--lime); font-size: 11px; font-weight: 700; }
       .link-button:disabled { color: var(--muted); cursor: default; }
       .otp-actions { display: flex; justify-content: space-between; gap: 12px; }
+      .social-auth { display: grid; gap: 14px; margin-top: 19px; }
+      .social-auth[hidden], .auth-divider[hidden] { display: none; }
+      .google-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; text-decoration: none; }
+      .google-button svg { width: 18px; height: 18px; flex-shrink: 0; }
+      .auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+      .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
+      #authCode { letter-spacing: .4em; font-variant-numeric: tabular-nums; }
       .address-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
       .address-line code { margin-top: 0 !important; }
       .address-line .button { min-height: 32px; padding: 0 12px; font-size: 11px; flex-shrink: 0; }
@@ -248,11 +255,18 @@
           <div class="account-panel">
             <article class="card">
               <h3 id="authHeading">Sign in or create an account</h3>
-              <p class="card-intro">We’ll send a one-time verification code to confirm your email or phone number.</p>
+              <p class="card-intro">Continue with Google, or we’ll send a one-time verification code to your email or phone.</p>
+              <div class="social-auth" id="socialAuth" hidden>
+                <a class="button google-button" id="googleSignIn" href="/api/auth/google/start">
+                  <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                  Continue with Google
+                </a>
+                <div class="auth-divider" id="authDivider">or use a code</div>
+              </div>
               <form class="auth-form" id="authForm">
                 <div class="field"><label for="authChannel">Verification method</label><select id="authChannel"><option value="email">Email</option><option value="sms">Phone (SMS)</option></select></div>
                 <div class="field"><label for="authIdentifier" id="identifierLabel">Email address</label><input id="authIdentifier" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
-                <div class="field" id="otpField" hidden><label for="authCode">Verification code</label><input id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Enter your code" /></div>
+                <div class="field" id="otpField" hidden><label for="authCode">Verification code</label><input id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]{4,10}" placeholder="123456" aria-describedby="authCodeHint" /><small id="authCodeHint">Codes expire after 10 minutes. Paste or type the digits; we’ll verify automatically.</small></div>
                 <button class="button primary" type="submit" id="authSubmit">Send verification code</button>
                 <div class="otp-actions" id="otpActions" hidden>
                   <button class="link-button" type="button" id="changeIdentifier">Use a different address</button>
@@ -379,6 +393,8 @@
       const EVENT_LABELS = {
         signup: "Account created",
         login: "Signed in",
+        google_signup: "Account created with Google",
+        google_login: "Signed in with Google",
         revoke_other_sessions: "Signed out other devices"
       };
 
@@ -547,6 +563,36 @@
         otpRequestedFor = "";
         otpRequestedChannel = "";
       }
+
+      const AUTH_ERRORS = {
+        google_unavailable: "Google sign-in is not available right now.",
+        google_cancelled: "Google sign-in was cancelled.",
+        google_state: "Your Google sign-in session expired. Please try again.",
+        google_exchange: "We couldn’t confirm your Google account. Please try again.",
+        google_unverified: "Your Google account email isn’t verified, so it can’t be used to sign in.",
+        google_conflict: "This email is already linked to a different Google account.",
+        rate_limited: "Too many sign-in attempts. Please wait a few minutes and try again."
+      };
+
+      async function initAuthProviders() {
+        const params = new URLSearchParams(location.search);
+        const error = params.get("auth_error");
+        if (error) setStatus($("authStatus"), AUTH_ERRORS[error] || "Sign-in failed. Please try again.", "error");
+        else if (params.get("auth") === "google") setStatus($("authStatus"), "You are signed in with Google.", "success");
+        if (params.has("auth_error") || params.has("auth")) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+        try {
+          const providers = await api("/api/auth/providers");
+          $("socialAuth").hidden = !providers.google;
+        } catch {
+          $("socialAuth").hidden = true;
+        }
+      }
+
+      $("authCode").addEventListener("input", () => {
+        const input = $("authCode");
+        input.value = input.value.replace(/\D/g, "").slice(0, 10);
+        if (input.value.length === 6 && !$("authSubmit").disabled) $("authForm").requestSubmit();
+      });
 
       $("changeIdentifier").addEventListener("click", () => {
         resetOtpStep();
@@ -871,6 +917,7 @@
       refreshMarkets();
       window.setInterval(refreshMarkets, 60_000);
       checkAccount();
+      initAuthProviders();
     </script>
   </body>
 </html>

@@ -41,6 +41,7 @@ async function ensureSchema() {
           updated_at TIMESTAMPTZ NOT NULL
         )
       `;
+      await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT UNIQUE`;
       await sql`
         CREATE TABLE IF NOT EXISTS sessions (
           token TEXT PRIMARY KEY,
@@ -159,8 +160,86 @@ async function getSessionUser(request) {
   return user || null;
 }
 
+const SESSION_MAX_AGE = 30 * 24 * 60 * 60;
+const OAUTH_COOKIE = "global_x_oauth";
+const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
+
+function sessionCookie(token, maxAge) {
+  return `global_x_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+}
+
 function secureCookie(response, token, maxAge) {
-  response.setHeader("set-cookie", `global_x_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`);
+  response.setHeader("set-cookie", sessionCookie(token, maxAge));
+}
+
+// SameSite=Lax so the cookie survives the top-level redirect back from Google.
+function oauthCookie(value, maxAge) {
+  return `${OAUTH_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=${maxAge}`;
+}
+
+async function createSession(user, eventType, request) {
+  const sql = getSql();
+  await sql`
+    INSERT INTO auth_events (id, user_id, event_type, ip_address, created_at)
+    VALUES (${crypto.randomUUID()}, ${user.id}, ${eventType}, ${request.socket?.remoteAddress || ""}, ${new Date()})
+  `;
+  const token = crypto.randomBytes(32).toString("base64url");
+  const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+  await sql`
+    INSERT INTO sessions (token, user_id, expires_at)
+    VALUES (${tokenHash}, ${user.id}, ${new Date(Date.now() + SESSION_MAX_AGE * 1000)})
+  `;
+  return token;
+}
+
+function googleConfigured() {
+  return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+}
+
+function googleRedirectUri(request) {
+  if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI;
+  const host = request.headers["x-forwarded-host"] || request.headers.host || "localhost";
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  const proto = request.headers["x-forwarded-proto"] || (local ? "http" : "https");
+  return `${proto}://${host}/api/auth/google/callback`;
+}
+
+function redirect(response, location, cookies = []) {
+  response.writeHead(302, {
+    location,
+    "cache-control": "no-store",
+    ...(cookies.length ? { "set-cookie": cookies } : {})
+  });
+  response.end();
+}
+
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+async function findOrCreateGoogleUser(claims) {
+  const sql = getSql();
+  const email = claims.email.toLowerCase();
+  const [bySub] = await sql`SELECT * FROM users WHERE google_sub=${claims.sub}`;
+  if (bySub) return { user: bySub, created: false };
+
+  const [byEmail] = await sql`SELECT * FROM users WHERE lower(identifier)=${email} AND identifier_type='email'`;
+  if (byEmail) {
+    if (byEmail.google_sub && byEmail.google_sub !== claims.sub) return { user: null, created: false };
+    const [linked] = await sql`UPDATE users SET google_sub=${claims.sub}, updated_at=NOW() WHERE id=${byEmail.id} RETURNING *`;
+    return { user: linked, created: false };
+  }
+
+  const now = new Date();
+  const name = typeof claims.name === "string" && claims.name.trim() ? claims.name.trim().slice(0, 60) : email.split("@")[0];
+  const [created] = await sql`
+    INSERT INTO users (id, identifier, identifier_type, display_name, google_sub, created_at, updated_at)
+    VALUES (${crypto.randomUUID()}, ${email}, 'email', ${name}, ${claims.sub}, ${now}, ${now})
+    RETURNING *
+  `;
+  return { user: created, created: true };
 }
 
 async function twilioVerify(pathSuffix, fields) {
@@ -343,19 +422,94 @@ async function handleApi(request, response, pathname, searchParams) {
       ON CONFLICT (identifier) DO NOTHING
     `;
     const [user] = await sql`SELECT * FROM users WHERE identifier=${identifier}`;
-    await sql`
-      INSERT INTO auth_events (id, user_id, event_type, ip_address, created_at)
-      VALUES (${crypto.randomUUID()}, ${user.id}, ${user.id === userId ? "signup" : "login"}, ${request.socket?.remoteAddress || ""}, ${now})
-    `;
-    const token = crypto.randomBytes(32).toString("base64url");
-    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-    const maxAge = 30 * 24 * 60 * 60;
-    await sql`
-      INSERT INTO sessions (token, user_id, expires_at)
-      VALUES (${tokenHash}, ${user.id}, ${new Date(Date.now() + maxAge * 1000)})
-    `;
-    secureCookie(response, token, maxAge);
+    const token = await createSession(user, user.id === userId ? "signup" : "login", request);
+    secureCookie(response, token, SESSION_MAX_AGE);
     return sendJson(response, 200, { user: publicUser(user) });
+  }
+
+  if (request.method === "GET" && pathname === "/api/auth/providers") {
+    const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID } = process.env;
+    return sendJson(response, 200, {
+      google: googleConfigured(),
+      otp: Boolean(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_VERIFY_SERVICE_SID)
+    });
+  }
+
+  if (request.method === "GET" && pathname === "/api/auth/google/start") {
+    if (!googleConfigured()) return redirect(response, "/?auth_error=google_unavailable#account");
+    const key = `${request.socket?.remoteAddress || "unknown"}:google`;
+    if (!rateLimit(key, 20)) return redirect(response, "/?auth_error=rate_limited#account");
+    const state = crypto.randomBytes(24).toString("base64url");
+    const nonce = crypto.randomBytes(24).toString("base64url");
+    const verifier = crypto.randomBytes(48).toString("base64url");
+    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
+    const params = new URLSearchParams({
+      client_id: process.env.GOOGLE_CLIENT_ID,
+      redirect_uri: googleRedirectUri(request),
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      nonce,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      prompt: "select_account"
+    });
+    return redirect(response, `https://accounts.google.com/o/oauth2/v2/auth?${params}`, [
+      oauthCookie(`${state}.${nonce}.${verifier}`, 600)
+    ]);
+  }
+
+  if (request.method === "GET" && pathname === "/api/auth/google/callback") {
+    const clearOauth = oauthCookie("", 0);
+    const fail = reason => redirect(response, `/?auth_error=${reason}#account`, [clearOauth]);
+    if (!googleConfigured()) return fail("google_unavailable");
+    if (searchParams.get("error")) return fail("google_cancelled");
+
+    const [state, nonce, verifier] = (cookieMap(request)[OAUTH_COOKIE] || "").split(".");
+    const code = searchParams.get("code");
+    if (!state || !nonce || !verifier || !code || !safeEqual(searchParams.get("state") || "", state)) {
+      return fail("google_state");
+    }
+
+    const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: process.env.GOOGLE_CLIENT_ID,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: googleRedirectUri(request),
+        grant_type: "authorization_code",
+        code_verifier: verifier
+      }),
+      signal: AbortSignal.timeout(10_000)
+    }).catch(() => null);
+    const tokens = tokenResponse?.ok ? await tokenResponse.json().catch(() => ({})) : {};
+    if (typeof tokens.id_token !== "string") return fail("google_exchange");
+
+    // The ID token comes straight from Google's token endpoint over TLS, so its claims can be
+    // trusted without signature verification (OpenID Connect Core 3.1.3.7).
+    let claims;
+    try {
+      claims = JSON.parse(Buffer.from(tokens.id_token.split(".")[1], "base64url").toString("utf8"));
+    } catch {
+      return fail("google_exchange");
+    }
+    const validClaims = GOOGLE_ISSUERS.includes(claims.iss) &&
+      claims.aud === process.env.GOOGLE_CLIENT_ID &&
+      typeof claims.exp === "number" && claims.exp * 1000 > Date.now() &&
+      typeof claims.sub === "string" && claims.sub.length > 0 &&
+      typeof claims.nonce === "string" && safeEqual(claims.nonce, nonce);
+    if (!validClaims) return fail("google_exchange");
+    if (claims.email_verified !== true || typeof claims.email !== "string" || claims.email.length > 254) {
+      return fail("google_unverified");
+    }
+
+    await ensureSchema();
+    const { user, created } = await findOrCreateGoogleUser(claims);
+    if (!user) return fail("google_conflict");
+    const token = await createSession(user, created ? "google_signup" : "google_login", request);
+    return redirect(response, "/?auth=google#account", [sessionCookie(token, SESSION_MAX_AGE), clearOauth]);
   }
 
   if (request.method === "POST" && pathname === "/api/auth/logout") {

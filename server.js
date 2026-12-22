@@ -3,9 +3,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const ROOT = __dirname;
 
-if (fs.existsSync(path.join(ROOT, ".env"))) {
-  for (const line of fs.readFileSync(path.join(ROOT, ".env"), "utf8").split(/\r?\n/)) {
-    const match = line.match(/^([A-Z0-9_]+)=(.*)$/);
+for (const envFile of [".env.development.local", ".env"]) {
+  const envPath = path.join(ROOT, envFile);
+  if (!fs.existsSync(envPath)) continue;
+  for (const line of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (match && !process.env[match[1]]) process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
   }
 }
