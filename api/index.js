@@ -20,6 +20,11 @@ const memoryAuthEvents = new Map();
 const memoryPasswordHash = new Map();
 const memoryDeposits = new Map();
 const memoryWithdrawals = new Map();
+const marketCache = {
+  data: null,
+  expiresAt: 0,
+  promise: null
+};
 
 function databaseConfigured() {
   return Boolean(process.env.DATABASE_URL);
@@ -492,13 +497,42 @@ async function handleApi(request, response, pathname, searchParams) {
   }
 
   if (request.method === "GET" && pathname === "/api/market/crypto") {
-    const endpoint = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,usd-coin&vs_currencies=usd,eur,gbp,jpy,cny,ngn,zar,kes,ugx,ghs,inr,aud,cad&include_24hr_change=true";
+    const bypassCache = searchParams.get("refresh") === "1";
+    if (!bypassCache && marketCache.data && Date.now() < marketCache.expiresAt) {
+      return sendJson(response, 200, marketCache.data);
+    }
+
+    if (!bypassCache && marketCache.promise) return marketCache.promise.then(() => {
+      if (marketCache.data) return sendJson(response, 200, marketCache.data);
+      return sendJson(response, 502, { error: "Market reference service unavailable" });
+    }).catch(() => sendJson(response, 502, { error: "Market reference service unavailable" }));
+
+    const endpoint = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,usd-coin&vs_currencies=usd,eur,gbp,jpy,cny,ngn,zar,kes,ugx,ghs,inr,aud,cad&include_24hr_change=true&include_last_updated_at=true";
+    marketCache.promise = (async () => {
+      try {
+        const upstream = await fetch(endpoint, {
+          signal: AbortSignal.timeout(10_000),
+          headers: { accept: "application/json" }
+        });
+        if (!upstream.ok) throw new Error(`CoinGecko returned ${upstream.status}`);
+        const data = await upstream.json();
+        if (!data?.bitcoin || !data?.ethereum || !data?.solana) {
+          throw new Error("CoinGecko returned incomplete market data");
+        }
+        marketCache.data = data;
+        marketCache.expiresAt = Date.now() + 60_000;
+        return data;
+      } catch (error) {
+        console.error("Market reference request failed:", error.message);
+        throw error;
+      } finally {
+        marketCache.promise = null;
+      }
+    })();
+
     try {
-      const upstream = await fetch(endpoint, { signal: AbortSignal.timeout(10_000) });
-      if (!upstream.ok) return sendJson(response, 502, { error: "Market reference service unavailable" });
-      return sendJson(response, 200, await upstream.json());
-    } catch (error) {
-      console.error("Market reference request failed:", error.message);
+      return sendJson(response, 200, await marketCache.promise);
+    } catch {
       return sendJson(response, 502, { error: "Market reference service unavailable" });
     }
   }

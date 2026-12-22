@@ -84,6 +84,8 @@
       .rate-table { margin-top: 18px; }
       .rate-table .rate-row { min-height: 64px; }
       .market-meta { color: var(--muted); font-size: 11px; }
+      .market-actions { display: flex; align-items: center; gap: 8px; }
+      .market-actions .button { min-height: 34px; padding: 0 11px; font-size: 11px; }
       .account-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
       .account-panel .card { min-height: 290px; }
       .auth-form, .wallet-form { display: grid; gap: 11px; margin-top: 19px; }
@@ -240,7 +242,10 @@
               <p class="note" id="rateDisclaimer">Rates update periodically. Final conversion rates, fees, and availability depend on the relevant service provider. No exchange order is placed here.</p>
             </article>
             <article class="card">
-              <div class="asset-heading"><div><h3>Market overview</h3><span class="market-meta" id="marketUpdated">Fetching latest data</span></div><span class="live-mark" id="tableLive">Live</span></div>
+              <div class="asset-heading">
+                <div><h3>Market overview</h3><span class="market-meta" id="marketUpdated">Fetching latest data</span></div>
+                <div class="market-actions"><span class="live-mark" id="tableLive">Live</span><button class="button" type="button" id="refreshMarkets">Refresh</button></div>
+              </div>
               <div class="rate-table">
                 <div class="rate-row"><div class="coin"><span class="coin-icon">₿</span><span><strong>Bitcoin</strong><small>BTC</small></span></div><div class="rate-value" id="tableBitcoin">—<small id="changeBitcoin">USD</small></div></div>
                 <div class="rate-row"><div class="coin"><span class="coin-icon">Ξ</span><span><strong>Ethereum</strong><small>ETH</small></span></div><div class="rate-value" id="tableEthereum">—<small id="changeEthereum">USD</small></div></div>
@@ -528,9 +533,14 @@
           : "Unavailable";
       }
 
-      async function refreshMarkets() {
+      async function refreshMarkets(force = false) {
+        const refreshButton = $("refreshMarkets");
         try {
-          marketData = await api("/api/market/crypto");
+          if (refreshButton) {
+            refreshButton.disabled = true;
+            refreshButton.textContent = "Updating…";
+          }
+          marketData = await api(`/api/market/crypto${force ? "?refresh=1" : ""}`);
           setRate("heroBitcoin", marketData.bitcoin?.usd);
           setRate("heroEthereum", marketData.ethereum?.usd);
           setRate("heroSolana", marketData.solana?.usd);
@@ -544,7 +554,13 @@
               $(`change${asset}`).textContent = `${change >= 0 ? "+" : ""}${change.toFixed(2)}% · 24h`;
             }
           }
-          const time = new Date().toLocaleTimeString();
+          const timestamps = ["bitcoin", "ethereum", "solana", "usd-coin"]
+            .map(id => marketData[id]?.last_updated_at)
+            .filter(timestamp => typeof timestamp === "number");
+          const latestTimestamp = timestamps.length ? Math.max(...timestamps) : 0;
+          const time = latestTimestamp
+            ? new Date(latestTimestamp * 1000).toLocaleTimeString()
+            : new Date().toLocaleTimeString();
           $("marketUpdated").textContent = `Updated ${time}`;
           $("marketLive").textContent = "Live";
           $("tableLive").textContent = "Live";
@@ -554,9 +570,15 @@
           $("tableLive").textContent = "Offline";
           $("marketUpdated").textContent = error.message;
           $("conversionOutput").textContent = "Live rates unavailable";
+        } finally {
+          if (refreshButton) {
+            refreshButton.disabled = false;
+            refreshButton.textContent = "Refresh";
+          }
         }
       }
 
+      $("refreshMarkets").addEventListener("click", () => refreshMarkets(true));
       $("cryptoSelect").addEventListener("change", updateConversion);
       $("cryptoAmount").addEventListener("input", updateConversion);
       $("currencySelect").addEventListener("change", updateConversion);
