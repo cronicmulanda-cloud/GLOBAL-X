@@ -103,6 +103,44 @@
       .activity { display: grid; gap: 8px; margin-top: 16px; }
       .activity-item { display: flex; justify-content: space-between; gap: 14px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 11px; }
       .activity-item span:last-child { color: var(--muted); text-align: right; }
+      .activity-item .when { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+      .activity-empty { color: var(--muted); font-size: 11px; }
+      .badge { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; padding: 0 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; white-space: nowrap; }
+      .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .badge.ok { border-color: rgba(57,217,155,.35); color: var(--green); }
+      .badge.warn { border-color: rgba(198,243,107,.35); color: var(--lime); }
+      .badge.bad { border-color: rgba(255,154,139,.35); color: var(--danger); }
+      .account-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+      .kyc-help { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+      .inline-form { display: flex; align-items: flex-end; gap: 8px; margin-top: 16px; }
+      .inline-form .field { flex: 1; }
+      .inline-form input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 10px; outline: none; background: #08150f; color: var(--text); padding: 0 12px; }
+      .inline-form input:focus { border-color: var(--lime); }
+      .security { display: grid; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+      .security .asset-heading strong { font-size: 13px; }
+      .security .asset-heading small { color: var(--muted); font-size: 11px; }
+      .security .activity { margin-top: 0; }
+      .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .link-button { border: 0; background: none; padding: 0; color: var(--lime); font-size: 11px; font-weight: 700; }
+      .link-button:disabled { color: var(--muted); cursor: default; }
+      .otp-actions { display: flex; justify-content: space-between; gap: 12px; }
+      .social-auth { display: grid; gap: 14px; margin-top: 19px; }
+      .social-auth[hidden], .auth-divider[hidden] { display: none; }
+      .google-button { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; text-decoration: none; }
+      .google-button svg { width: 18px; height: 18px; flex-shrink: 0; }
+      .auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+      .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
+      #authCode { letter-spacing: .4em; font-variant-numeric: tabular-nums; }
+      .address-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+      .address-line code { margin-top: 0 !important; }
+      .address-line .button { min-height: 32px; padding: 0 12px; font-size: 11px; flex-shrink: 0; }
+      .limit { margin-top: 18px; }
+      .limit-head { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; }
+      .limit-head strong { color: var(--text); }
+      .limit-bar { height: 6px; margin-top: 8px; border-radius: 999px; background: var(--panel-raised); overflow: hidden; }
+      .limit-bar span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--lime); transition: width .4s ease; }
+      .gate { margin: 14px 0 0; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 11px; line-height: 1.55; }
+      .gate[hidden] { display: none; }
       .trust-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
       .trust { border: 1px solid var(--line); border-radius: 15px; background: var(--panel); padding: 20px; }
       .trust-mark { width: 34px; height: 34px; display: grid; place-items: center; margin-bottom: 18px; border-radius: 10px; background: rgba(198,243,107,.11); color: var(--lime); font-weight: 800; }
@@ -217,15 +255,46 @@
           <div class="account-panel">
             <article class="card">
               <h3 id="authHeading">Sign in or create an account</h3>
-              <p class="card-intro">We’ll send a one-time verification code to confirm your email or phone number.</p>
+              <p class="card-intro">Continue with Google, or we’ll send a one-time verification code to your email or phone.</p>
+              <div class="social-auth" id="socialAuth" hidden>
+                <a class="button google-button" id="googleSignIn" href="/api/auth/google/start">
+                  <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                  Continue with Google
+                </a>
+                <div class="auth-divider" id="authDivider">or use a code</div>
+              </div>
               <form class="auth-form" id="authForm">
                 <div class="field"><label for="authChannel">Verification method</label><select id="authChannel"><option value="email">Email</option><option value="sms">Phone (SMS)</option></select></div>
                 <div class="field"><label for="authIdentifier" id="identifierLabel">Email address</label><input id="authIdentifier" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
-                <div class="field" id="otpField" hidden><label for="authCode">Verification code</label><input id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Enter your code" /></div>
+                <div class="field" id="otpField" hidden><label for="authCode">Verification code</label><input id="authCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" pattern="[0-9]{4,10}" placeholder="123456" aria-describedby="authCodeHint" /><small id="authCodeHint">Codes expire after 10 minutes. Paste or type the digits; we’ll verify automatically.</small></div>
                 <button class="button primary" type="submit" id="authSubmit">Send verification code</button>
+                <div class="otp-actions" id="otpActions" hidden>
+                  <button class="link-button" type="button" id="changeIdentifier">Use a different address</button>
+                  <button class="link-button" type="button" id="resendCode">Resend code</button>
+                </div>
               </form>
               <p class="status" id="authStatus" role="status"></p>
-              <div class="account-summary" id="accountSummary"><strong id="accountName"></strong><small id="accountDetails"></small><small id="kycStatus"></small><button class="button" id="logoutButton" type="button" style="margin-top:12px">Sign out</button></div>
+              <div class="account-summary" id="accountSummary">
+                <div class="account-top">
+                  <div><strong id="accountName"></strong><small id="accountDetails"></small><small id="memberSince"></small></div>
+                  <span class="badge" id="kycBadge"></span>
+                </div>
+                <p class="kyc-help" id="kycHelp"></p>
+                <form class="inline-form" id="profileForm">
+                  <div class="field"><label for="displayName">Display name</label><input id="displayName" type="text" maxlength="60" autocomplete="nickname" required /></div>
+                  <button class="button" type="submit" id="profileSave">Save</button>
+                </form>
+                <p class="status" id="profileStatus" role="status"></p>
+                <div class="security">
+                  <div class="asset-heading"><strong>Recent sign-in activity</strong><small id="sessionCount"></small></div>
+                  <div class="activity" id="authActivity" aria-live="polite"></div>
+                  <div class="row-actions">
+                    <button class="button" id="revokeButton" type="button">Sign out other devices</button>
+                    <button class="button" id="logoutButton" type="button">Sign out</button>
+                  </div>
+                  <p class="status" id="securityStatus" role="status"></p>
+                </div>
+              </div>
             </article>
             <article class="card" id="wallet">
               <h3>Verified wallet</h3>
@@ -236,6 +305,7 @@
                   <div class="field"><label>Wallet actions</label><div class="wallet-actions"><button class="button primary" type="submit">Get address</button><button class="button" type="button" id="balanceButton">Refresh balance</button></div></div>
                 </div>
               </form>
+              <p class="gate" id="walletGate"><a href="#account">Sign in</a> to view your deposit address, balance, and verified deposits.</p>
               <div class="wallet-result" id="addressResult" aria-live="polite"></div>
               <p class="status" id="walletStatus" role="status"></p>
               <div class="activity" id="depositActivity" aria-live="polite"></div>
@@ -246,6 +316,11 @@
               <div><div class="eyebrow">Manual review</div><h2 style="font-size:26px">Withdrawal requests</h2></div>
               <p>Requests require approved identity review and verification. Submission does not transfer funds; an operator must review the request.</p>
             </div>
+            <div class="limit" id="limitPanel" hidden>
+              <div class="limit-head"><span>Daily limit used (resets 00:00 UTC)</span><strong id="limitText"></strong></div>
+              <div class="limit-bar" role="progressbar" aria-label="Daily withdrawal limit used" aria-valuemin="0" aria-valuemax="100" id="limitBar"><span id="limitFill"></span></div>
+            </div>
+            <p class="gate" id="withdrawGate"><a href="#account">Sign in</a> to request a withdrawal.</p>
             <form class="wallet-form" id="withdrawForm">
               <div class="form-row">
                 <div class="field"><label for="withdrawAsset">Asset</label><select id="withdrawAsset"><option value="BTC">BTC</option><option value="ETH">ETH</option><option value="SOL">SOL</option><option value="USDC">USDC</option><option value="BNB">BNB</option><option value="XRP">XRP</option><option value="TRX">TRX</option><option value="ZEC">ZEC</option></select></div>
@@ -301,6 +376,111 @@
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
         return result;
+      }
+
+      const STATUS = {
+        pending: ["Pending review", "warn"],
+        approved: ["Approved", "ok"],
+        rejected: ["Rejected", "bad"],
+        confirmed: ["Confirmed", "ok"],
+        approved_for_manual_processing: ["Approved · manual processing", "ok"]
+      };
+      const KYC_HELP = {
+        pending: "An operator is reviewing your identity. Wallet addresses, balances, and withdrawals unlock once approved.",
+        approved: "Your identity is verified. Wallet and withdrawal services are available when the custody provider is configured.",
+        rejected: "Your identity review was not approved. Contact support to understand next steps."
+      };
+      const EVENT_LABELS = {
+        signup: "Account created",
+        login: "Signed in",
+        google_signup: "Account created with Google",
+        google_login: "Signed in with Google",
+        revoke_other_sessions: "Signed out other devices"
+      };
+
+      function badge(status) {
+        const [label, tone] = STATUS[status] || [status, ""];
+        const element = document.createElement("span");
+        element.className = `badge${tone ? ` ${tone}` : ""}`;
+        element.textContent = label;
+        return element;
+      }
+
+      function formatDate(value) {
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return "";
+        return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+      }
+
+      function activityRow(title, when, trailing) {
+        const row = document.createElement("div");
+        row.className = "activity-item";
+        const left = document.createElement("span");
+        left.textContent = title;
+        if (when) {
+          const time = document.createElement("small");
+          time.className = "when";
+          time.textContent = when;
+          left.appendChild(time);
+        }
+        const right = document.createElement("span");
+        if (trailing instanceof Node) right.appendChild(trailing);
+        else right.textContent = trailing || "";
+        row.append(left, right);
+        return row;
+      }
+
+      function emptyState(container, message) {
+        const empty = document.createElement("p");
+        empty.className = "activity-empty";
+        empty.textContent = message;
+        container.replaceChildren(empty);
+      }
+
+      function startCooldown(button, seconds, label) {
+        let remaining = seconds;
+        button.disabled = true;
+        button.textContent = `${label} (${remaining}s)`;
+        const timer = window.setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            window.clearInterval(timer);
+            button.disabled = false;
+            button.textContent = label;
+          } else {
+            button.textContent = `${label} (${remaining}s)`;
+          }
+        }, 1000);
+      }
+
+      function setControlsDisabled(form, disabled) {
+        for (const control of form.querySelectorAll("input, select, button")) control.disabled = disabled;
+      }
+
+      function applyGates(user) {
+        const approved = user?.kycStatus === "approved";
+        const message = !user
+          ? null
+          : approved ? "" : "Available after your identity review is approved.";
+        for (const [gateId, formIds, signedOutText] of [
+          ["walletGate", ["addressForm"], "to view your deposit address, balance, and verified deposits."],
+          ["withdrawGate", ["withdrawForm"], "to request a withdrawal."]
+        ]) {
+          const gate = $(gateId);
+          if (!user) {
+            gate.replaceChildren();
+            const link = document.createElement("a");
+            link.href = "#account";
+            link.textContent = "Sign in";
+            gate.append(link, ` ${signedOutText}`);
+            gate.hidden = false;
+          } else {
+            gate.textContent = message;
+            gate.hidden = approved;
+          }
+          for (const formId of formIds) setControlsDisabled($(formId), !approved);
+        }
+        $("limitPanel").hidden = !user;
       }
 
       function formatMoney(value, currency) {
@@ -369,9 +549,71 @@
         $("authIdentifier").autocomplete = email ? "email" : "tel";
         $("authIdentifier").placeholder = email ? "you@example.com" : "+441234567890";
         $("identifierLabel").textContent = email ? "Email address" : "Phone number (include country code)";
+        resetOtpStep();
+      });
+
+      function resetOtpStep() {
         $("otpField").hidden = true;
+        $("otpActions").hidden = true;
+        $("authCode").value = "";
+        $("authCode").required = false;
+        $("authIdentifier").readOnly = false;
+        $("authChannel").disabled = false;
         $("authSubmit").textContent = "Send verification code";
         otpRequestedFor = "";
+        otpRequestedChannel = "";
+      }
+
+      const AUTH_ERRORS = {
+        google_unavailable: "Google sign-in is not available right now.",
+        google_cancelled: "Google sign-in was cancelled.",
+        google_state: "Your Google sign-in session expired. Please try again.",
+        google_exchange: "We couldn’t confirm your Google account. Please try again.",
+        google_unverified: "Your Google account email isn’t verified, so it can’t be used to sign in.",
+        google_conflict: "This email is already linked to a different Google account.",
+        rate_limited: "Too many sign-in attempts. Please wait a few minutes and try again."
+      };
+
+      async function initAuthProviders() {
+        const params = new URLSearchParams(location.search);
+        const error = params.get("auth_error");
+        if (error) setStatus($("authStatus"), AUTH_ERRORS[error] || "Sign-in failed. Please try again.", "error");
+        else if (params.get("auth") === "google") setStatus($("authStatus"), "You are signed in with Google.", "success");
+        if (params.has("auth_error") || params.has("auth")) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+        try {
+          const providers = await api("/api/auth/providers");
+          $("socialAuth").hidden = !providers.google;
+        } catch {
+          $("socialAuth").hidden = true;
+        }
+      }
+
+      $("authCode").addEventListener("input", () => {
+        const input = $("authCode");
+        input.value = input.value.replace(/\D/g, "").slice(0, 10);
+        if (input.value.length === 6 && !$("authSubmit").disabled) $("authForm").requestSubmit();
+      });
+
+      $("changeIdentifier").addEventListener("click", () => {
+        resetOtpStep();
+        setStatus($("authStatus"), "");
+        $("authIdentifier").focus();
+      });
+
+      $("resendCode").addEventListener("click", async () => {
+        const button = $("resendCode");
+        button.disabled = true;
+        try {
+          await api("/api/auth/otp/request", {
+            method: "POST",
+            body: JSON.stringify({ identifier: otpRequestedFor, channel: otpRequestedChannel })
+          });
+          setStatus($("authStatus"), "A new verification code was sent.", "success");
+          startCooldown(button, 30, "Resend code");
+        } catch (error) {
+          button.disabled = false;
+          setStatus($("authStatus"), error.message, "error");
+        }
       });
 
       $("authForm").addEventListener("submit", async event => {
@@ -387,8 +629,8 @@
               method: "POST",
               body: JSON.stringify({ identifier: otpRequestedFor, channel: otpRequestedChannel, code })
             });
+            resetOtpStep();
             await showAccount(user.user);
-            $("authCode").value = "";
             setStatus($("authStatus"), "You are signed in.", "success");
           } else {
             await api("/api/auth/otp/request", {
@@ -398,9 +640,14 @@
             otpRequestedFor = identifier;
             otpRequestedChannel = channel;
             $("otpField").hidden = false;
+            $("otpActions").hidden = false;
+            $("authCode").required = true;
+            $("authIdentifier").readOnly = true;
+            $("authChannel").disabled = true;
             $("authSubmit").textContent = "Verify and continue";
             $("authCode").focus();
-            setStatus($("authStatus"), "Verification code sent. Enter it to continue.", "success");
+            startCooldown($("resendCode"), 30, "Resend code");
+            setStatus($("authStatus"), `Code sent to ${identifier}. Enter it to continue.`, "success");
           }
         } catch (error) {
           setStatus($("authStatus"), error.message, "error");
@@ -412,17 +659,74 @@
       async function showAccount(user) {
         currentAccount = user;
         $("accountSummary").classList.add("visible");
-        $("accountName").textContent = user.name || user.identifier;
-        $("accountDetails").textContent = user.identifier;
-        $("kycStatus").textContent = `Identity review: ${user.kycStatus}`;
+        renderProfile(user);
         $("authHeading").textContent = "Account";
         $("navAccount").textContent = "My account";
         $("authForm").hidden = true;
-        $("walletStatus").textContent = user.kycStatus === "approved"
-          ? "Identity approved. Custody access still depends on provider configuration."
-          : "Identity review is pending. Wallet and withdrawal services are not yet enabled.";
-        await Promise.all([loadDeposits(), loadWithdrawals()]);
+        setStatus($("walletStatus"), "");
+        applyGates(user);
+        await Promise.all([loadDeposits(), loadWithdrawals(), loadActivity()]);
       }
+
+      function renderProfile(user) {
+        $("accountName").textContent = user.name || user.identifier;
+        $("accountDetails").textContent = user.identifier;
+        $("memberSince").textContent = user.createdAt ? `Member since ${new Date(user.createdAt).toLocaleDateString(undefined, { dateStyle: "medium" })}` : "";
+        const status = badge(user.kycStatus);
+        $("kycBadge").className = status.className;
+        $("kycBadge").textContent = `Identity · ${status.textContent}`;
+        $("kycHelp").textContent = KYC_HELP[user.kycStatus] || "";
+        $("displayName").value = user.name || "";
+      }
+
+      async function loadActivity() {
+        const container = $("authActivity");
+        try {
+          const { events, activeSessions } = await api("/api/account/activity");
+          $("sessionCount").textContent = `${activeSessions} active ${activeSessions === 1 ? "session" : "sessions"}`;
+          $("revokeButton").disabled = activeSessions <= 1;
+          if (!events.length) return emptyState(container, "No sign-in activity recorded yet.");
+          container.replaceChildren(...events.map(event =>
+            activityRow(EVENT_LABELS[event.eventType] || event.eventType, formatDate(event.createdAt), event.ipAddress ? `IP ${event.ipAddress}` : "")
+          ));
+        } catch (error) {
+          setStatus($("securityStatus"), error.message, "error");
+        }
+      }
+
+      $("profileForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("profileSave");
+        button.disabled = true;
+        try {
+          const user = await api("/api/account/profile", {
+            method: "PATCH",
+            body: JSON.stringify({ displayName: $("displayName").value })
+          });
+          currentAccount = user;
+          renderProfile(user);
+          setStatus($("profileStatus"), "Display name updated.", "success");
+        } catch (error) {
+          setStatus($("profileStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      $("revokeButton").addEventListener("click", async () => {
+        const button = $("revokeButton");
+        button.disabled = true;
+        try {
+          const { revoked } = await api("/api/account/sessions/revoke-others", { method: "POST" });
+          setStatus($("securityStatus"), revoked
+            ? `Signed out of ${revoked} other ${revoked === 1 ? "device" : "devices"}.`
+            : "No other devices were signed in.", "success");
+          await loadActivity();
+        } catch (error) {
+          button.disabled = false;
+          setStatus($("securityStatus"), error.message, "error");
+        }
+      });
 
       async function checkAccount() {
         try {
@@ -430,6 +734,7 @@
           await showAccount(user);
         } catch {
           currentAccount = null;
+          applyGates(null);
         }
       }
 
@@ -445,6 +750,9 @@
           $("addressResult").classList.remove("visible");
           $("depositActivity").replaceChildren();
           $("withdrawalActivity").replaceChildren();
+          $("authActivity").replaceChildren();
+          for (const id of ["profileStatus", "securityStatus", "withdrawStatus"]) setStatus($(id), "");
+          applyGates(null);
           setStatus($("authStatus"), "You have signed out.", "success");
         } catch (error) {
           setStatus($("authStatus"), error.message, "error");
@@ -463,9 +771,36 @@
           heading.textContent = `${data.assetId} deposit address`;
           result.appendChild(heading);
           for (const entry of data.addresses) {
+            const value = entry.address || entry.addressId || "";
+            const line = document.createElement("div");
+            line.className = "address-line";
             const address = document.createElement("code");
-            address.textContent = entry.address || entry.addressId || "Address unavailable";
-            result.appendChild(address);
+            address.textContent = value || "Address unavailable";
+            line.appendChild(address);
+            if (value && navigator.clipboard) {
+              const copy = document.createElement("button");
+              copy.type = "button";
+              copy.className = "button";
+              copy.textContent = "Copy";
+              copy.setAttribute("aria-label", `Copy ${data.assetId} deposit address`);
+              copy.addEventListener("click", async () => {
+                try {
+                  await navigator.clipboard.writeText(value);
+                  copy.textContent = "Copied";
+                  window.setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+                } catch {
+                  copy.textContent = "Copy failed";
+                }
+              });
+              line.appendChild(copy);
+            }
+            result.appendChild(line);
+            if (entry.tag) {
+              const tag = document.createElement("small");
+              tag.className = "when";
+              tag.textContent = `Memo / tag required: ${entry.tag}`;
+              result.appendChild(tag);
+            }
           }
           result.classList.add("visible");
           setStatus($("walletStatus"), "Confirm the asset and network before sending funds.", "success");
@@ -503,28 +838,28 @@
         try {
           const { deposits } = await api("/api/deposits");
           const container = $("depositActivity");
-          container.replaceChildren();
-          for (const deposit of deposits) {
-            const row = document.createElement("div");
-            row.className = "activity-item";
-            const detail = document.createElement("span");
-            detail.textContent = `${deposit.assetId} · ${deposit.amount}`;
-            const state = document.createElement("span");
-            state.textContent = `${deposit.status} · ${deposit.confirmations} confirmations`;
-            row.append(detail, state);
-            container.appendChild(row);
-          }
-          if (!deposits.length) container.textContent = "No verified deposits yet.";
+          if (!deposits.length) return emptyState(container, "No verified deposits yet.");
+          container.replaceChildren(...deposits.map(deposit =>
+            activityRow(
+              `Deposit · ${deposit.amount} ${deposit.assetId} on ${deposit.network}`,
+              `${formatDate(deposit.createdAt)} · ${deposit.confirmations} confirmation${deposit.confirmations === 1 ? "" : "s"}`,
+              badge(deposit.status)
+            )
+          ));
         } catch (error) {
           setStatus($("walletStatus"), error.message, "error");
         }
       }
 
       $("withdrawOtpButton").addEventListener("click", async () => {
+        const button = $("withdrawOtpButton");
+        button.disabled = true;
         try {
           const result = await api("/api/withdrawals/otp", { method: "POST" });
-          setStatus($("withdrawStatus"), `Verification code sent by ${result.channel}.`, "success");
+          setStatus($("withdrawStatus"), `Verification code sent by ${result.channel === "email" ? "email" : "SMS"}.`, "success");
+          startCooldown(button, 30, "Send verification code");
         } catch (error) {
+          button.disabled = false;
           setStatus($("withdrawStatus"), error.message, "error");
         }
       });
@@ -555,22 +890,25 @@
 
       async function loadWithdrawals() {
         try {
-          const { requests } = await api("/api/withdrawals");
+          const { requests, dailyLimitCents, dailyUsedCents } = await api("/api/withdrawals");
+          const used = Math.min(dailyUsedCents, dailyLimitCents);
+          const percent = dailyLimitCents ? Math.round((used / dailyLimitCents) * 100) : 0;
+          $("limitText").textContent = `${formatMoney(used / 100, "usd")} of ${formatMoney(dailyLimitCents / 100, "usd")}`;
+          $("limitFill").style.width = `${percent}%`;
+          $("limitBar").setAttribute("aria-valuenow", String(percent));
+          $("limitPanel").hidden = false;
           const container = $("withdrawalActivity");
-          container.replaceChildren();
-          for (const request of requests) {
-            const row = document.createElement("div");
-            row.className = "activity-item";
-            const detail = document.createElement("span");
-            detail.textContent = `${request.assetId} · ${request.amount}`;
-            const status = document.createElement("span");
-            status.textContent = request.status === "approved_for_manual_processing"
-              ? "Approved for manual processing · no transfer sent"
-              : request.status;
-            row.append(detail, status);
-            container.appendChild(row);
-          }
-          if (!requests.length) container.textContent = "No withdrawal requests.";
+          if (!requests.length) return emptyState(container, "No withdrawal requests yet.");
+          container.replaceChildren(...requests.map(request => {
+            const usd = typeof request.amountUsdCents === "number" || typeof request.amountUsdCents === "string"
+              ? ` · ≈ ${formatMoney(Number(request.amountUsdCents) / 100, "usd")}`
+              : "";
+            return activityRow(
+              `Withdrawal · ${request.amount} ${request.assetId}${usd}`,
+              `${formatDate(request.createdAt)} · ID ${request.id.slice(0, 8)}`,
+              badge(request.status)
+            );
+          }));
         } catch (error) {
           setStatus($("withdrawStatus"), error.message, "error");
         }
@@ -579,6 +917,7 @@
       refreshMarkets();
       window.setInterval(refreshMarkets, 60_000);
       checkAccount();
+      initAuthProviders();
     </script>
   </body>
 </html>
