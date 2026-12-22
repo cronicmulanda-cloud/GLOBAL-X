@@ -87,6 +87,7 @@
       .account-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
       .account-panel .card { min-height: 290px; }
       .auth-form, .wallet-form { display: grid; gap: 11px; margin-top: 19px; }
+      .auth-form[hidden] { display: none; }
       .wallet-actions { display: flex; gap: 7px; }
       .wallet-actions .button { flex: 1; padding-inline: 8px; white-space: nowrap; }
       .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -130,6 +131,11 @@
       .google-button svg { width: 18px; height: 18px; flex-shrink: 0; }
       .auth-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
       .auth-divider::before, .auth-divider::after { content: ""; flex: 1; height: 1px; background: currentColor; opacity: .3; }
+      .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 19px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; }
+      .auth-tab { min-height: 38px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font-weight: 700; }
+      .auth-tab.active { background: var(--panel-raised); color: var(--text); }
+      .local-auth { display: grid; gap: 11px; margin-top: 12px; }
+      .local-auth[hidden], .auth-tabs[hidden] { display: none; }
       #authCode { letter-spacing: .4em; font-variant-numeric: tabular-nums; }
       .address-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
       .address-line code { margin-top: 0 !important; }
@@ -263,6 +269,16 @@
                 </a>
                 <div class="auth-divider" id="authDivider">or use a code</div>
               </div>
+              <div class="auth-tabs" id="localAuthTabs" hidden>
+                <button class="auth-tab active" type="button" id="localSignInTab">Sign in</button>
+                <button class="auth-tab" type="button" id="localCreateTab">Create account</button>
+              </div>
+              <form class="local-auth" id="localAuthForm" hidden>
+                <div class="field" id="displayNameField" hidden><label for="localDisplayName">Display name</label><input id="localDisplayName" type="text" maxlength="60" autocomplete="nickname" /></div>
+                <div class="field"><label for="localEmail">Email address</label><input id="localEmail" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
+                <div class="field"><label for="localPassword">Password</label><input id="localPassword" type="password" autocomplete="current-password" minlength="8" maxlength="128" required /></div>
+                <button class="button primary" type="submit" id="localAuthSubmit">Sign in</button>
+              </form>
               <form class="auth-form" id="authForm">
                 <div class="field"><label for="authChannel">Verification method</label><select id="authChannel"><option value="email">Email</option><option value="sms">Phone (SMS)</option></select></div>
                 <div class="field"><label for="authIdentifier" id="identifierLabel">Email address</label><input id="authIdentifier" type="email" autocomplete="email" placeholder="you@example.com" required /></div>
@@ -362,6 +378,7 @@
       let otpRequestedFor = "";
       let otpRequestedChannel = "";
       let currentAccount = null;
+      let localAuthMode = "login";
 
       function setStatus(element, message, kind = "") {
         element.textContent = message;
@@ -583,10 +600,57 @@
         try {
           const providers = await api("/api/auth/providers");
           $("socialAuth").hidden = !providers.google;
+          if (providers.local) {
+            $("authForm").hidden = true;
+            $("localAuthTabs").hidden = false;
+            $("localAuthForm").hidden = false;
+            $("authStatus").textContent = "Local sign-in is enabled because provider credentials are not configured.";
+            $("authStatus").className = "status";
+          }
         } catch {
           $("socialAuth").hidden = true;
         }
       }
+
+      function setLocalAuthMode(mode) {
+        localAuthMode = mode;
+        const create = mode === "register";
+        $("localSignInTab").classList.toggle("active", !create);
+        $("localCreateTab").classList.toggle("active", create);
+        $("displayNameField").hidden = !create;
+        $("localPassword").autocomplete = create ? "new-password" : "current-password";
+        $("localAuthSubmit").textContent = create ? "Create account" : "Sign in";
+        setStatus($("authStatus"), "");
+      }
+
+      $("localSignInTab").addEventListener("click", () => setLocalAuthMode("login"));
+      $("localCreateTab").addEventListener("click", () => setLocalAuthMode("register"));
+      $("localAuthForm").addEventListener("submit", async event => {
+        event.preventDefault();
+        const button = $("localAuthSubmit");
+        button.disabled = true;
+        try {
+          const register = localAuthMode === "register";
+          const result = await api(register
+            ? "/api/auth/local/register"
+            : "/api/auth/local/login", {
+            method: "POST",
+            body: JSON.stringify({
+              identifier: $("localEmail").value,
+              password: $("localPassword").value,
+              displayName: $("localDisplayName").value
+            })
+          });
+          $("localAuthForm").hidden = true;
+          $("localAuthTabs").hidden = true;
+          await showAccount(result.user);
+          setStatus($("authStatus"), register ? "Your local account has been created." : "You are signed in.", "success");
+        } catch (error) {
+          setStatus($("authStatus"), error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
 
       $("authCode").addEventListener("input", () => {
         const input = $("authCode");
@@ -746,6 +810,13 @@
           $("authForm").hidden = false;
           $("authHeading").textContent = "Sign in or create an account";
           $("navAccount").textContent = "Sign in";
+          if (!$("localAuthTabs").hidden) {
+            $("localAuthForm").hidden = false;
+            $("localAuthTabs").hidden = false;
+            $("localEmail").value = "";
+            $("localPassword").value = "";
+            setLocalAuthMode("login");
+          }
           $("walletStatus").textContent = "";
           $("addressResult").classList.remove("visible");
           $("depositActivity").replaceChildren();

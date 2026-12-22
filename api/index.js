@@ -14,6 +14,49 @@ const PORTFOLIO_ASSETS = {
 const otpAttempts = new Map();
 let sqlClient;
 let schemaPromise;
+const memoryUsers = new Map();
+const memorySessions = new Map();
+const memoryAuthEvents = new Map();
+const memoryPasswordHash = new Map();
+const memoryDeposits = new Map();
+const memoryWithdrawals = new Map();
+
+function databaseConfigured() {
+  return Boolean(process.env.DATABASE_URL);
+}
+
+function localAuthEnabled() {
+  return !databaseConfigured();
+}
+
+function passwordDigest(password, salt) {
+  return crypto.scryptSync(password, salt, 64).toString("base64");
+}
+
+function setPassword(userId, password) {
+  const salt = crypto.randomBytes(16).toString("base64");
+  memoryPasswordHash.set(userId, `${salt}:${passwordDigest(password, salt)}`);
+}
+
+function passwordMatches(userId, password) {
+  const stored = memoryPasswordHash.get(userId);
+  if (!stored) return false;
+  const separator = stored.indexOf(":");
+  if (separator < 1) return false;
+  const salt = stored.slice(0, separator);
+  const digest = stored.slice(separator + 1);
+  const candidate = passwordDigest(password, salt);
+  return candidate.length === digest.length && crypto.timingSafeEqual(Buffer.from(candidate), Buffer.from(digest));
+}
+
+function findMemoryUser(identifier) {
+  const normalized = String(identifier).trim().toLowerCase();
+  return memoryUsers.get(normalized) || null;
+}
+
+function publicMemoryUser(user) {
+  return publicUser(user);
+}
 
 function getSql() {
   if (!process.env.DATABASE_URL) {
@@ -26,6 +69,10 @@ function getSql() {
 }
 
 async function ensureSchema() {
+  if (!databaseConfigured()) {
+    if (!schemaPromise) schemaPromise = Promise.resolve();
+    return schemaPromise;
+  }
   if (!schemaPromise) {
     schemaPromise = (async () => {
       const sql = getSql();
@@ -150,6 +197,15 @@ function cookieMap(request) {
 async function getSessionUser(request) {
   const token = cookieMap(request).global_x_session || "";
   if (!token) return null;
+  if (localAuthEnabled()) {
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const session = memorySessions.get(tokenHash);
+    if (!session || session.expiresAt <= Date.now()) {
+      if (session) memorySessions.delete(tokenHash);
+      return null;
+    }
+    return memoryUsers.get(session.identifier) || null;
+  }
   await ensureSchema();
   const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
   const [user] = await getSql()`
@@ -165,7 +221,8 @@ const OAUTH_COOKIE = "global_x_oauth";
 const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 function sessionCookie(token, maxAge) {
-  return `global_x_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+  const secure = process.env.NODE_ENV === "production" ? " Secure;" : "";
+  return `global_x_session=${token}; HttpOnly;${secure} SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
 
 function secureCookie(response, token, maxAge) {
@@ -174,10 +231,28 @@ function secureCookie(response, token, maxAge) {
 
 // SameSite=Lax so the cookie survives the top-level redirect back from Google.
 function oauthCookie(value, maxAge) {
-  return `${OAUTH_COOKIE}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api; Max-Age=${maxAge}`;
+  const secure = process.env.NODE_ENV === "production" ? " Secure;" : "";
+  return `${OAUTH_COOKIE}=${value}; HttpOnly;${secure} SameSite=Lax; Path=/api; Max-Age=${maxAge}`;
 }
 
 async function createSession(user, eventType, request) {
+  if (localAuthEnabled()) {
+    const token = crypto.randomBytes(32).toString("base64url");
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    const identifier = user.identifier.toLowerCase();
+    memorySessions.set(tokenHash, {
+      identifier,
+      expiresAt: Date.now() + SESSION_MAX_AGE * 1000
+    });
+    const events = memoryAuthEvents.get(identifier) || [];
+    events.unshift({
+      eventType,
+      ipAddress: request.socket?.remoteAddress || "",
+      createdAt: new Date()
+    });
+    memoryAuthEvents.set(identifier, events.slice(0, 20));
+    return token;
+  }
   const sql = getSql();
   await sql`
     INSERT INTO auth_events (id, user_id, event_type, ip_address, created_at)
@@ -374,6 +449,48 @@ async function handleApi(request, response, pathname, searchParams) {
     return sendJson(response, 200, { status: "ok" });
   }
 
+  if (localAuthEnabled() && request.method === "POST" && pathname === "/api/auth/local/register") {
+    const { identifier, password, displayName } = await readJson(request);
+    const email = typeof identifier === "string" ? identifier.trim().toLowerCase() : "";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return sendJson(response, 400, { error: "Provide a valid email address" });
+    }
+    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+      return sendJson(response, 400, { error: "Password must be 8-128 characters" });
+    }
+    if (findMemoryUser(email)) return sendJson(response, 409, { error: "An account with this email already exists" });
+    const now = new Date();
+    const user = {
+      id: crypto.randomUUID(),
+      identifier: email,
+      identifier_type: "email",
+      display_name: typeof displayName === "string" && displayName.trim()
+        ? displayName.trim().slice(0, 60)
+        : email.split("@")[0],
+      kyc_status: "pending",
+      vault_account_id: null,
+      created_at: now,
+      updated_at: now
+    };
+    memoryUsers.set(email, user);
+    setPassword(user.id, password);
+    const token = await createSession(user, "signup", request);
+    secureCookie(response, token, SESSION_MAX_AGE);
+    return sendJson(response, 201, { user: publicMemoryUser(user) });
+  }
+
+  if (localAuthEnabled() && request.method === "POST" && pathname === "/api/auth/local/login") {
+    const { identifier, password } = await readJson(request);
+    const email = typeof identifier === "string" ? identifier.trim().toLowerCase() : "";
+    const user = findMemoryUser(email);
+    if (!user || typeof password !== "string" || !passwordMatches(user.id, password)) {
+      return sendJson(response, 401, { error: "Email or password is incorrect" });
+    }
+    const token = await createSession(user, "login", request);
+    secureCookie(response, token, SESSION_MAX_AGE);
+    return sendJson(response, 200, { user: publicMemoryUser(user) });
+  }
+
   if (request.method === "GET" && pathname === "/api/market/crypto") {
     const endpoint = "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,usd-coin&vs_currencies=usd,eur,gbp,jpy,cny,ngn,zar,kes,ugx,ghs,inr,aud,cad&include_24hr_change=true";
     try {
@@ -431,7 +548,8 @@ async function handleApi(request, response, pathname, searchParams) {
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SERVICE_SID } = process.env;
     return sendJson(response, 200, {
       google: googleConfigured(),
-      otp: Boolean(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_VERIFY_SERVICE_SID)
+      otp: Boolean(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_VERIFY_SERVICE_SID),
+      local: localAuthEnabled()
     });
   }
 
@@ -515,9 +633,14 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "POST" && pathname === "/api/auth/logout") {
     const token = cookieMap(request).global_x_session;
     if (token) {
+      if (localAuthEnabled()) {
+        const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+        memorySessions.delete(tokenHash);
+      } else {
       await ensureSchema();
       const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
       await getSql()`DELETE FROM sessions WHERE token=${tokenHash}`;
+      }
     }
     secureCookie(response, "", 0);
     return sendJson(response, 200, { loggedOut: true });
@@ -537,6 +660,11 @@ async function handleApi(request, response, pathname, searchParams) {
     if (name.length < 1 || name.length > 60 || /[\p{Cc}<>]/u.test(name)) {
       return sendJson(response, 400, { error: "Display name must be 1-60 characters without angle brackets" });
     }
+    if (localAuthEnabled()) {
+      user.display_name = name;
+      user.updated_at = new Date();
+      return sendJson(response, 200, publicUser(user));
+    }
     const [updated] = await getSql()`
       UPDATE users SET display_name=${name}, updated_at=NOW() WHERE id=${user.id} RETURNING *
     `;
@@ -546,6 +674,18 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "GET" && pathname === "/api/account/activity") {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    if (localAuthEnabled()) {
+      const identifier = user.identifier.toLowerCase();
+      const events = memoryAuthEvents.get(identifier) || [];
+      const activeSessions = [...memorySessions.values()].filter(session =>
+        session.identifier === identifier && session.expiresAt > Date.now()
+      ).length;
+      return sendJson(response, 200, { activeSessions, events: events.map(event => ({
+        eventType: event.eventType,
+        ipAddress: maskIp(event.ipAddress),
+        createdAt: event.createdAt
+      })) });
+    }
     const sql = getSql();
     const [events, [sessionCount]] = await Promise.all([
       sql`
@@ -564,6 +704,19 @@ async function handleApi(request, response, pathname, searchParams) {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Authentication required" });
     const currentHash = crypto.createHash("sha256").update(cookieMap(request).global_x_session).digest("hex");
+    if (localAuthEnabled()) {
+      let revoked = 0;
+      for (const [hash, session] of memorySessions) {
+        if (session.identifier === user.identifier.toLowerCase() && hash !== currentHash) {
+          memorySessions.delete(hash);
+          revoked++;
+        }
+      }
+      const events = memoryAuthEvents.get(user.identifier.toLowerCase()) || [];
+      events.unshift({ eventType: "revoke_other_sessions", ipAddress: request.socket?.remoteAddress || "", createdAt: new Date() });
+      memoryAuthEvents.set(user.identifier.toLowerCase(), events.slice(0, 20));
+      return sendJson(response, 200, { revoked });
+    }
     const sql = getSql();
     const revoked = await sql`
       DELETE FROM sessions WHERE user_id=${user.id} AND token != ${currentHash} RETURNING token
@@ -578,6 +731,9 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "GET" && pathname === "/api/deposits") {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Sign in to view deposit activity" });
+    if (localAuthEnabled()) {
+      return sendJson(response, 200, { deposits: memoryDeposits.get(user.identifier.toLowerCase()) || [] });
+    }
     const deposits = await getSql()`
       SELECT id, asset_id AS "assetId", network, amount, status, confirmations, created_at AS "createdAt"
       FROM deposit_events WHERE user_id=${user.id} ORDER BY created_at DESC
@@ -588,6 +744,15 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "GET" && pathname === "/api/withdrawals") {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Sign in to view withdrawal requests" });
+    if (localAuthEnabled()) {
+      return sendJson(response, 200, {
+        requests: memoryWithdrawals.get(user.identifier.toLowerCase()) || [],
+        dailyLimitCents: DAILY_WITHDRAWAL_LIMIT_CENTS,
+        dailyUsedCents: (memoryWithdrawals.get(user.identifier.toLowerCase()) || [])
+          .filter(request => request.status !== "rejected")
+          .reduce((sum, request) => sum + (request.amountUsdCents || 0), 0)
+      });
+    }
     const sql = getSql();
     const now = new Date();
     const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
