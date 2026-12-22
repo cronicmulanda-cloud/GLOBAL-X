@@ -261,10 +261,30 @@ async function getUsdPrice(assetId) {
   return price;
 }
 
-function rateLimit(key) {
+const DAILY_WITHDRAWAL_LIMIT_CENTS = 500000;
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    identifier: user.identifier,
+    identifierType: user.identifier_type,
+    name: user.display_name,
+    kycStatus: user.kyc_status,
+    createdAt: user.created_at
+  };
+}
+
+function maskIp(ip) {
+  if (!ip) return "";
+  const v4 = ip.replace(/^::ffff:/, "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(v4)) return v4.split(".").slice(0, 2).join(".") + ".x.x";
+  return ip.split(":").slice(0, 3).join(":") + ":…";
+}
+
+function rateLimit(key, limit = 5) {
   const now = Date.now();
   const recent = (otpAttempts.get(key) || []).filter(timestamp => now - timestamp < 15 * 60 * 1000);
-  if (recent.length >= 5) return false;
+  if (recent.length >= limit) return false;
   recent.push(now);
   otpAttempts.set(key, recent);
   return true;
@@ -307,6 +327,8 @@ async function handleApi(request, response, pathname, searchParams) {
       !["sms", "email"].includes(channel)) {
       return sendJson(response, 400, { error: "Valid identifier, channel, and verification code required" });
     }
+    const verifyKey = `${request.socket?.remoteAddress || "unknown"}:verify:${identifier.toLowerCase()}`;
+    if (!rateLimit(verifyKey, 10)) return sendJson(response, 429, { error: "Too many verification attempts; try again later" });
     const verification = await twilioVerify("/VerificationCheck", { To: identifier, Code: code });
     if (!verification.ok || verification.data.status !== "approved") {
       return sendJson(response, 401, { error: "Invalid or expired verification code" });
@@ -333,9 +355,7 @@ async function handleApi(request, response, pathname, searchParams) {
       VALUES (${tokenHash}, ${user.id}, ${new Date(Date.now() + maxAge * 1000)})
     `;
     secureCookie(response, token, maxAge);
-    return sendJson(response, 200, {
-      user: { id: user.id, identifier: user.identifier, name: user.display_name, kycStatus: user.kyc_status }
-    });
+    return sendJson(response, 200, { user: publicUser(user) });
   }
 
   if (request.method === "POST" && pathname === "/api/auth/logout") {
@@ -352,12 +372,53 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "GET" && pathname === "/api/account/me") {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    return sendJson(response, 200, publicUser(user));
+  }
+
+  if (request.method === "PATCH" && pathname === "/api/account/profile") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    const { displayName } = await readJson(request);
+    const name = typeof displayName === "string" ? displayName.trim().replace(/\s+/g, " ") : "";
+    if (name.length < 1 || name.length > 60 || /[\p{Cc}<>]/u.test(name)) {
+      return sendJson(response, 400, { error: "Display name must be 1-60 characters without angle brackets" });
+    }
+    const [updated] = await getSql()`
+      UPDATE users SET display_name=${name}, updated_at=NOW() WHERE id=${user.id} RETURNING *
+    `;
+    return sendJson(response, 200, publicUser(updated));
+  }
+
+  if (request.method === "GET" && pathname === "/api/account/activity") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    const sql = getSql();
+    const [events, [sessionCount]] = await Promise.all([
+      sql`
+        SELECT event_type AS "eventType", ip_address AS "ipAddress", created_at AS "createdAt"
+        FROM auth_events WHERE user_id=${user.id} ORDER BY created_at DESC LIMIT 8
+      `,
+      sql`SELECT COUNT(*)::int AS count FROM sessions WHERE user_id=${user.id} AND expires_at > NOW()`
+    ]);
     return sendJson(response, 200, {
-      id: user.id,
-      identifier: user.identifier,
-      name: user.display_name,
-      kycStatus: user.kyc_status
+      activeSessions: sessionCount.count,
+      events: events.map(event => ({ ...event, ipAddress: maskIp(event.ipAddress) }))
     });
+  }
+
+  if (request.method === "POST" && pathname === "/api/account/sessions/revoke-others") {
+    const user = await getSessionUser(request);
+    if (!user) return sendJson(response, 401, { error: "Authentication required" });
+    const currentHash = crypto.createHash("sha256").update(cookieMap(request).global_x_session).digest("hex");
+    const sql = getSql();
+    const revoked = await sql`
+      DELETE FROM sessions WHERE user_id=${user.id} AND token != ${currentHash} RETURNING token
+    `;
+    await sql`
+      INSERT INTO auth_events (id, user_id, event_type, ip_address, created_at)
+      VALUES (${crypto.randomUUID()}, ${user.id}, 'revoke_other_sessions', ${request.socket?.remoteAddress || ""}, NOW())
+    `;
+    return sendJson(response, 200, { revoked: revoked.length });
   }
 
   if (request.method === "GET" && pathname === "/api/deposits") {
@@ -373,12 +434,26 @@ async function handleApi(request, response, pathname, searchParams) {
   if (request.method === "GET" && pathname === "/api/withdrawals") {
     const user = await getSessionUser(request);
     if (!user) return sendJson(response, 401, { error: "Sign in to view withdrawal requests" });
-    const requests = await getSql()`
-      SELECT id, asset_id AS "assetId", amount, amount_usd_cents AS "amountUsdCents",
-        status, created_at AS "createdAt"
-      FROM withdrawal_requests WHERE user_id=${user.id} ORDER BY created_at DESC
-    `;
-    return sendJson(response, 200, { requests });
+    const sql = getSql();
+    const now = new Date();
+    const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const [requests, [usage]] = await Promise.all([
+      sql`
+        SELECT id, asset_id AS "assetId", amount, amount_usd_cents AS "amountUsdCents",
+          status, created_at AS "createdAt"
+        FROM withdrawal_requests WHERE user_id=${user.id} ORDER BY created_at DESC LIMIT 50
+      `,
+      sql`
+        SELECT COALESCE(SUM(amount_usd_cents), 0)::bigint AS used
+        FROM withdrawal_requests
+        WHERE user_id=${user.id} AND created_at >= ${dayStart} AND status != 'rejected'
+      `
+    ]);
+    return sendJson(response, 200, {
+      requests,
+      dailyLimitCents: DAILY_WITHDRAWAL_LIMIT_CENTS,
+      dailyUsedCents: Number(usage.used)
+    });
   }
 
   if (request.method === "POST" && pathname === "/api/withdrawals/otp") {
@@ -440,14 +515,14 @@ async function handleApi(request, response, pathname, searchParams) {
         ) AND (
           SELECT COALESCE(SUM(amount_usd_cents), 0)
           FROM withdrawal_requests WHERE user_id=${user.id} AND created_at >= ${dayStart} AND status != 'rejected'
-        ) + ${amountUsdCents} <= 500000
+        ) + ${amountUsdCents} <= ${DAILY_WITHDRAWAL_LIMIT_CENTS}
         RETURNING id
       `
     ]);
     if (Number(policy.legacy_count) > 0) {
       return sendJson(response, 503, { error: "A same-day withdrawal request needs operator review before limits can be checked" });
     }
-    if (Number(policy.total_cents) + amountUsdCents > 500000 || inserted.length === 0) {
+    if (Number(policy.total_cents) + amountUsdCents > DAILY_WITHDRAWAL_LIMIT_CENTS || inserted.length === 0) {
       return sendJson(response, 400, { error: "Daily withdrawal limit is $5,000 USD equivalent" });
     }
     return sendJson(response, 201, {
