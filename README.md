@@ -22,6 +22,7 @@ Required variables:
 
 - `DATABASE_URL`: Neon Postgres connection string.
 - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_VERIFY_SERVICE_SID`: Twilio Verify credentials for email/SMS sign-in and withdrawal verification.
+- `FIREBASE_API_KEY`: Firebase Web API key used by the server to verify Google ID tokens. Enable Google in Firebase Authentication and add the app's domains to Authorized domains.
 - `FIREBLOCKS_API_KEY`, `FIREBLOCKS_API_PRIVATE_KEY`: custody credentials. Optionally set `FIREBLOCKS_API_BASE_URL`; use `https://sandbox-api.fireblocks.io` for testing.
 
 New accounts remain pending identity review. An operator must independently verify identity before enabling custody or withdrawal functionality:

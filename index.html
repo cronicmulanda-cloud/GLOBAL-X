@@ -268,10 +268,10 @@
               <h3 id="authHeading">Sign in or create an account</h3>
               <p class="card-intro">Continue with Google, or we’ll send a one-time verification code to your email or phone.</p>
               <div class="social-auth" id="socialAuth" hidden>
-                <a class="button google-button" id="googleSignIn" href="/api/auth/google/start">
+                <button class="button google-button" id="googleSignIn" type="button">
                   <svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
                   Continue with Google
-                </a>
+                </button>
                 <div class="auth-divider" id="authDivider">or use a code</div>
               </div>
               <div class="auth-tabs" id="localAuthTabs" hidden>
@@ -377,6 +377,8 @@
 
     <footer><div class="wrap footer-inner"><a class="brand" href="#"><span class="brand-mark">X</span><span>GLOBAL <em>X</em> CRYPTO</span></a><span>Cryptocurrency rates are volatile. This calculator is informational and not financial advice.</span></div></footer>
 
+    <script src="https://www.gstatic.com/firebasejs/11.10.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.10.0/firebase-auth-compat.js"></script>
     <script>
       const $ = id => document.getElementById(id);
       let marketData = {};
@@ -384,6 +386,19 @@
       let otpRequestedChannel = "";
       let currentAccount = null;
       let localAuthMode = "login";
+      let localAuthAvailable = false;
+      const firebaseConfig = {
+        apiKey: "AIzaSyDe_N1XlCaSlzb0DLcy5R75fvpWfRyvK1A",
+        authDomain: "glassy-bliss-vg33w.firebaseapp.com",
+        projectId: "glassy-bliss-vg33w",
+        storageBucket: "glassy-bliss-vg33w.firebasestorage.app",
+        messagingSenderId: "1007718692164",
+        appId: "1:1007718692164:web:ae35f70efa0c3560de9311"
+      };
+      firebase.initializeApp(firebaseConfig);
+      const firebaseAuth = firebase.auth();
+      const googleProvider = new firebase.auth.GoogleAuthProvider();
+      googleProvider.setCustomParameters({ prompt: "select_account" });
 
       function setStatus(element, message, kind = "") {
         element.textContent = message;
@@ -619,18 +634,19 @@
         if (error) setStatus($("authStatus"), AUTH_ERRORS[error] || "Sign-in failed. Please try again.", "error");
         else if (params.get("auth") === "google") setStatus($("authStatus"), "You are signed in with Google.", "success");
         if (params.has("auth_error") || params.has("auth")) history.replaceState(null, "", `${location.pathname}${location.hash}`);
+        $("socialAuth").hidden = false;
         try {
           const providers = await api("/api/auth/providers");
-          $("socialAuth").hidden = !providers.google;
-          if (providers.local) {
+          localAuthAvailable = providers.local;
+          if (localAuthAvailable && !currentAccount) {
             $("authForm").hidden = true;
             $("localAuthTabs").hidden = false;
             $("localAuthForm").hidden = false;
-            $("authStatus").textContent = "Local sign-in is enabled because provider credentials are not configured.";
+            $("authStatus").textContent = "Email/password sign-in is enabled for local development.";
             $("authStatus").className = "status";
           }
-        } catch {
-          $("socialAuth").hidden = true;
+        } catch (error) {
+          if (!currentAccount) setStatus($("authStatus"), error.message, "error");
         }
       }
 
@@ -647,6 +663,27 @@
 
       $("localSignInTab").addEventListener("click", () => setLocalAuthMode("login"));
       $("localCreateTab").addEventListener("click", () => setLocalAuthMode("register"));
+      $("googleSignIn").addEventListener("click", async () => {
+        const button = $("googleSignIn");
+        button.disabled = true;
+        try {
+          const result = await firebaseAuth.signInWithPopup(googleProvider);
+          const idToken = await result.user.getIdToken();
+          const response = await api("/api/auth/firebase", {
+            method: "POST",
+            body: JSON.stringify({ idToken })
+          });
+          await showAccount(response.user);
+          setStatus($("authStatus"), "You are signed in with Google.", "success");
+        } catch (error) {
+          const message = error.code === "auth/popup-closed-by-user"
+            ? "Google sign-in was cancelled."
+            : error.message || "Google sign-in failed.";
+          setStatus($("authStatus"), message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
       $("localAuthForm").addEventListener("submit", async event => {
         event.preventDefault();
         const button = $("localAuthSubmit");
@@ -748,6 +785,9 @@
         renderProfile(user);
         $("authHeading").textContent = "Account";
         $("navAccount").textContent = "My account";
+        $("socialAuth").hidden = true;
+        $("localAuthTabs").hidden = true;
+        $("localAuthForm").hidden = true;
         $("authForm").hidden = true;
         setStatus($("walletStatus"), "");
         applyGates(user);
@@ -827,12 +867,14 @@
       $("logoutButton").addEventListener("click", async () => {
         try {
           await api("/api/auth/logout", { method: "POST" });
+          await firebaseAuth.signOut();
           currentAccount = null;
           $("accountSummary").classList.remove("visible");
+          $("socialAuth").hidden = false;
           $("authForm").hidden = false;
           $("authHeading").textContent = "Sign in or create an account";
           $("navAccount").textContent = "Sign in";
-          if (!$("localAuthTabs").hidden) {
+          if (localAuthAvailable) {
             $("localAuthForm").hidden = false;
             $("localAuthTabs").hidden = false;
             $("localEmail").value = "";
