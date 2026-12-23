@@ -322,6 +322,35 @@ async function findOrCreateGoogleUser(claims) {
   return { user: created, created: true };
 }
 
+async function findOrCreateFirebaseUser(claims) {
+  const email = claims.email.toLowerCase();
+  if (localAuthEnabled()) {
+    let user = memoryUsers.get(email);
+    if (user) {
+      if (user.google_sub && user.google_sub !== claims.sub) return { user: null, created: false };
+      user.google_sub = claims.sub;
+      return { user, created: false };
+    }
+    const now = new Date();
+    user = {
+      id: crypto.randomUUID(),
+      identifier: email,
+      identifier_type: "email",
+      display_name: typeof claims.name === "string" && claims.name.trim()
+        ? claims.name.trim().slice(0, 60)
+        : email.split("@")[0],
+      google_sub: claims.sub,
+      kyc_status: "pending",
+      vault_account_id: null,
+      created_at: now,
+      updated_at: now
+    };
+    memoryUsers.set(email, user);
+    return { user, created: true };
+  }
+  return findOrCreateGoogleUser(claims);
+}
+
 async function twilioVerify(pathSuffix, fields) {
   const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: token, TWILIO_VERIFY_SERVICE_SID: service } = process.env;
   if (!sid || !token || !service) {
@@ -585,6 +614,48 @@ async function handleApi(request, response, pathname, searchParams) {
       otp: Boolean(TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_VERIFY_SERVICE_SID),
       local: localAuthEnabled()
     });
+  }
+
+  if (request.method === "POST" && pathname === "/api/auth/firebase") {
+    const { idToken } = await readJson(request);
+    if (typeof idToken !== "string" || idToken.length > 8192) {
+      return sendJson(response, 400, { error: "A valid Firebase ID token is required" });
+    }
+    if (!process.env.FIREBASE_API_KEY) {
+      return sendJson(response, 503, { error: "Firebase authentication is not configured on the server" });
+    }
+    let lookupResponse;
+    try {
+      lookupResponse = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(process.env.FIREBASE_API_KEY)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ idToken }),
+          signal: AbortSignal.timeout(10_000)
+        }
+      );
+    } catch (error) {
+      console.error("Firebase token verification failed:", error.message);
+      return sendJson(response, 502, { error: "Firebase authentication is temporarily unavailable" });
+    }
+    const account = lookupResponse.ok ? (await lookupResponse.json().catch(() => ({}))).users?.[0] : null;
+    const googleIdentity = account?.providerUserInfo?.find(provider => provider.providerId === "google.com");
+    if (!account || !googleIdentity || account.emailVerified !== true ||
+      typeof account.email !== "string" || account.email.length > 254 ||
+      typeof googleIdentity.federatedId !== "string" || !googleIdentity.federatedId) {
+      return sendJson(response, 401, { error: "Firebase Google sign-in could not be verified" });
+    }
+    await ensureSchema();
+    const { user, created } = await findOrCreateFirebaseUser({
+      sub: googleIdentity.federatedId,
+      email: account.email,
+      name: account.displayName
+    });
+    if (!user) return sendJson(response, 409, { error: "This email is already linked to a different Google account" });
+    const token = await createSession(user, created ? "google_signup" : "google_login", request);
+    secureCookie(response, token, SESSION_MAX_AGE);
+    return sendJson(response, 200, { user: publicUser(user) });
   }
 
   if (request.method === "GET" && pathname === "/api/auth/google/start") {
